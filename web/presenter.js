@@ -186,8 +186,8 @@ function storePresenterState() {
 // driven by the keyboard. A slide's data comes from the loaders the views share; on arrival
 // each cache key it reads is reloaded unless that key was fetched in the last 30 s (by this
 // slide or another), and all of them every minute the slide stays up.
-const PRESENTER_STAGE_WIDTH = 1280;
-const PRESENTER_STAGE_HEIGHT = 720;
+const PRESENTER_STAGE_WIDTH = 1600;
+const PRESENTER_STAGE_HEIGHT = 900;
 const PRESENTER_COUNTER_MS = 1200;
 
 const presenter = {
@@ -201,11 +201,16 @@ const presenter = {
 
 const presenting = () => !$('presenter').classList.contains('d-none');
 
-// The same layout at every window size: the stage and its counter are scaled as a whole,
-// letterboxed.
+// The stage fills the whole window: scaled as a whole so at least a
+// PRESENTER_STAGE_WIDTH × PRESENTER_STAGE_HEIGHT box fits, then stretched over the rest of
+// the window in the stage's own px, so a 16:9 window shows exactly that box and any other
+// shape gets more room instead of bars.
 function presenterFit() {
     const zoom = Math.min(innerWidth / PRESENTER_STAGE_WIDTH, innerHeight / PRESENTER_STAGE_HEIGHT);
-    $('presenter-frame').style.zoom = zoom;
+    const frame = $('presenter-frame');
+    frame.style.zoom = zoom;
+    frame.style.width = `${innerWidth / zoom}px`;
+    frame.style.height = `${innerHeight / zoom}px`;
 }
 
 // Starts at slide `index`; does nothing without slides. Full screen is asked for, and the
@@ -447,14 +452,15 @@ function presenterTopHTML(predictions) {
 }
 
 // One row per highlighted user, in the predictions panel's own row markup
-// (predictionRowHTML's), the pick coloured once the match has a result.
+// (predictionRowHTML's, without its vertical padding), the pick coloured once the match
+// has a result.
 function presenterPicksHTML(predictions, match) {
     const rows = highlightPicks(predictions, presenterState.highlight, match);
     if (!rows.length) return '';
     return `
         <div class="presenter-picks">
             ${rows.map(({name, text, cls}) => `
-                <div class="d-flex justify-content-between align-items-baseline gap-3 py-1">
+                <div class="d-flex justify-content-between align-items-baseline gap-3">
                     <span class="small text-truncate">${escapeHtml(name)}</span>
                     <span class="small fw-semibold text-nowrap flex-shrink-0 ${text === null || !cls ? 'text-secondary' : cls}">${escapeHtml(text ?? '–')}</span>
                 </div>`).join('')}
@@ -508,7 +514,7 @@ function bindPresenter() {
     const layer = $('presenter');
     const stage = $('presenter-stage');
     layer.addEventListener('keydown', presenterKeydown);
-    // The wheel over the letterbox bars scrolls the slide too.
+    // The wheel over the counter scrolls the slide too.
     layer.addEventListener('wheel', e => {
         if (!stage.contains(e.target)) stage.scrollBy(0, e.deltaY);
     }, {passive: true});

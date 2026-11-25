@@ -1518,9 +1518,9 @@ th[aria-sort="descending"] .sort-btn::after {
     border-bottom: 1px solid var(--bs-border-color);
 }
 
-/* The presentation: a layer over everything, toasts included, holding the 16:9 stage that
-   presenter.js scales to the window (CSS zoom) and letterboxes on black. Every size on the
-   stage is in px, so a slide shows the same at any window size. */
+/* The presentation: a layer over everything, toasts included, holding the stage that
+   presenter.js scales (CSS zoom) and stretches over the whole window. Every size on the
+   stage is in px or rem, so a slide shows the same at any 16:9 window size. */
 .presenter {
     position: fixed;
     inset: 0;
@@ -1545,12 +1545,13 @@ body.presenting #incident-toast {
     display: none !important;
 }
 
-/* The stage's box, which the counter overlays (and which presenter.js zooms). */
+/* The stage's box, which the counter overlays; presenter.js zooms it and sizes it to the
+   window (at least 1600 × 900 of its px). */
 .presenter-frame {
     position: relative;
     flex: none;
-    width: 1280px;
-    height: 720px;
+    width: 1600px;
+    height: 900px;
 }
 
 /* Scrolls with the keys and the wheel; no scrollbar on stream. */
@@ -1558,7 +1559,7 @@ body.presenting #incident-toast {
     width: 100%;
     height: 100%;
     box-sizing: border-box;
-    padding: 28px 40px 40px;
+    padding: 24px 40px;
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -1637,9 +1638,11 @@ body.presenting #incident-toast {
     grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
-/* No predictions toggle under the scores, so the body keeps its bottom padding. */
+/* No predictions toggle under the scores, so the body keeps a bottom padding; a little
+   tighter than the main page's all round, so three lines of cards (a fifteen-match day)
+   fit the stage. */
 .presenter-stage .presenter-card > .card-body {
-    padding-bottom: var(--bs-card-spacer-y);
+    padding: .75rem 1rem;
 }
 
 /* The crowd's split: team A, draws, team B, sized by share (inline widths). The larger of
@@ -1648,7 +1651,7 @@ body.presenting #incident-toast {
 .presenter-split {
     display: flex;
     height: 1.5rem;
-    margin-top: .75rem;
+    margin-top: .5rem;
     border-radius: .375rem;
     overflow: hidden;
     font-size: .75rem;
@@ -1689,7 +1692,7 @@ body.presenting #incident-toast {
 }
 
 .presenter-split-none {
-    margin: .75rem 0 0;
+    margin: .5rem 0 0;
     font-size: .875rem;
     line-height: 1.5rem;
     text-align: center;
@@ -1700,7 +1703,7 @@ body.presenting #incident-toast {
     flex-wrap: wrap;
     align-items: baseline;
     column-gap: .5rem;
-    margin-top: .5rem;
+    margin-top: .375rem;
     font-size: .875rem;
     font-variant-numeric: tabular-nums;
 }
@@ -1812,7 +1815,7 @@ body.presenting #incident-toast {
 }
 
 .presenter-picks {
-    margin-top: .5rem;
+    margin-top: .375rem;
     padding-top: .25rem;
     border-top: 1px solid var(--bs-border-color);
 }

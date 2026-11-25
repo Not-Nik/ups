@@ -206,8 +206,11 @@ loaded on every open; only the matches are required, a failed optional load leav
 
 Presenting (`startPresentation` / `stopPresentation` / `showSlide`, presenter.js) shows `#presenter`, a layer over
 everything (toasts included; `body.presenting` hides them), and asks for full screen on it; a refusal leaves the layer
-covering the window. Its `#presenter-frame` holds `#presenter-stage`, a fixed 1280×720 box, and the counter overlaying its bottom-right corner; the frame is scaled to the window with CSS `zoom` and
-letterboxed on black, every size on it in px, so a slide looks the same at any window size; a taller slide scrolls
+covering the window. Its `#presenter-frame` holds `#presenter-stage` and the counter overlaying its bottom-right corner. The frame fills the
+whole window, no bars: `presenterFit` zooms it so a 1600×900 box of its px fits, then sizes it to the window in those
+px, so a 16:9 window shows exactly that box and any other shape gets more room; every size on it is in px (or rem,
+which the zoom scales alike), so a slide looks the same at any 16:9 size. A fifteen-match day (three lines of five
+cards) with three highlighted users fits a 16:9 window without scrolling; a taller slide scrolls
 inside the stage (no scrollbar), and a shorter one sits in its vertical middle (the stage is a flex column, its slide
 auto-margined). Keys (on `#presenter`, `stepSlide`): → / PageDown / Space next, ← / PageUp previous,
 Home / End first / last, nothing past either end; ↑ / ↓ scroll by a tenth of the stage, as does the wheel; Escape, or
