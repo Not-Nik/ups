@@ -3,7 +3,7 @@ import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
 
 const WEB = fileURLToPath(new URL('../../web/', import.meta.url));
-const SCRIPTS = ['common.js', 'app.js', 'bracket.js', 'standings.js', 'roster.js', 'leaderboard.js', 'presenter.js'];
+const SCRIPTS = ['common.js', 'app.js', 'bracket.js', 'standings.js', 'roster.js', 'leaderboard.js', 'presenter.js', 'presenter-editor.js'];
 
 // One inert element: every property is the element, every call returns it. It is never
 // thenable, converts to '' and iterates nothing, so load-time DOM code runs harmlessly.

@@ -76,6 +76,14 @@
     </nav>
     <div class="d-flex align-items-start gap-2 mb-3" data-view-panel="matches">
         <div id="tabs-bar" class="flex-grow-1"></div>
+        <button id="present-btn" class="btn btn-sm btn-outline-secondary flex-shrink-0"
+                aria-label="Presenter" title="Presenter">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"
+                 aria-hidden="true">
+                <path d="M6.79 5.093A.5.5 0 0 0 6 5.5v5a.5.5 0 0 0 .79.407l3.5-2.5a.5.5 0 0 0 0-.814z"/>
+                <path d="M0 4a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2zm15 0a1 1 0 0 0-1-1H2a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1z"/>
+            </svg>
+        </button>
         <button id="overlay-info-btn" class="btn btn-sm btn-outline-secondary flex-shrink-0"
                 aria-label="Stream overlay" title="Stream overlay">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"
@@ -224,6 +232,49 @@
         </div>
     </div>
 </div>
+<div id="presenter-modal" class="nm-overlay d-none" role="dialog" aria-modal="true"
+     aria-labelledby="presenter-modal-title">
+    <div class="nm-box">
+        <div class="d-flex align-items-center justify-content-between mb-3">
+            <h2 class="h6 fw-bold mb-0" id="presenter-modal-title">Presenter</h2>
+            <button id="presenter-close" class="btn-close" aria-label="Close"></button>
+        </div>
+        <h3 class="presenter-heading">Highlighted users</h3>
+        <div id="presenter-names" class="mb-3">
+            <div class="presenter-names">
+                <div id="presenter-chips"></div>
+                <input type="search" id="presenter-name-search" class="form-control form-control-sm"
+                       placeholder="Add a name…" aria-label="Add a highlighted user" autocomplete="off">
+            </div>
+            <div id="presenter-name-list" class="user-dropdown presenter-name-list d-none"></div>
+        </div>
+        <h3 class="presenter-heading">Slides</h3>
+        <ol id="presenter-slides" class="presenter-slides"></ol>
+        <button id="presenter-add-btn" class="btn btn-outline-secondary btn-sm mt-2">+ Add slide</button>
+        <div id="presenter-form" class="presenter-form mt-2 d-none">
+            <div class="presenter-types d-flex flex-wrap" role="group" aria-label="Slide type">
+                <button class="tab-btn btn category-btn" data-type="matches">Matches</button>
+                <button class="tab-btn btn category-btn" data-type="standings">Standings</button>
+                <button class="tab-btn btn category-btn" data-type="leaderboard">Leaderboard</button>
+            </div>
+            <div id="presenter-form-fields"></div>
+            <div class="d-flex gap-2 justify-content-end mt-3">
+                <button id="presenter-form-cancel" class="btn btn-secondary btn-sm">Cancel</button>
+                <button id="presenter-form-submit" class="btn btn-success btn-sm">Add</button>
+            </div>
+        </div>
+        <div class="d-flex align-items-center justify-content-between gap-3 mt-4">
+            <span class="text-secondary small">Kept until this browser closes.</span>
+            <button id="presenter-start" class="btn btn-success btn-sm d-inline-flex align-items-center gap-1">
+                Start
+                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 16 16"
+                     fill="currentColor" aria-hidden="true">
+                    <path d="m11.596 8.697-6.363 3.692c-.54.313-1.233-.066-1.233-.697V4.308c0-.63.692-1.01 1.233-.696l6.363 3.692a.802.802 0 0 1 0 1.393"/>
+                </svg>
+            </button>
+        </div>
+    </div>
+</div>
 <div id="toast" class="d-none" role="status" aria-live="polite"></div>
 <script src="common.js"></script>
 <script src="auth.js"></script>
@@ -233,5 +284,7 @@
 <script src="standings.js"></script>
 <script src="roster.js"></script>
 <script src="leaderboard.js"></script>
+<script src="presenter.js"></script>
+<script src="presenter-editor.js"></script>
 </body>
 </html>

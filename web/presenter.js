@@ -151,3 +151,17 @@ function slideLabel(slide) {
     const label = ownStage !== null ? presenterDayLabel(slide.day) : `${slide.stage} · ${presenterDayLabel(slide.day)}`;
     return slide.groups.length ? `${label} · ${slide.groups.join(', ')}` : label;
 }
+
+// ============== State ==============
+// The slide list and the highlighted names, built in the editor (presenter-editor.js) and
+// shown by the presentation. Null until the editor first opens, which loads this tab's.
+let presenterState = null;
+
+// Saved after every change. A storage that refuses only loses the list at the next reload.
+function storePresenterState() {
+    try {
+        savePresenterState(sessionStorage, state.activeTournament, presenterState);
+    } catch {
+        // Nothing to tell the user: the list stays usable in this page.
+    }
+}

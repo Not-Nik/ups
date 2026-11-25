@@ -31,6 +31,9 @@ Vanilla HTML/CSS/JS, **no build step**. Files are served as-is.
 - `standings.js` — the Standings view (tables from `/api/standings/:id`)
 - `roster.js` — the searchable Teams and Players views
 - `leaderboard.js` — the Leaderboard view (ranked from matches + predictions on the client)
+- `presenter.js` — presenter mode, a full-screen slide show for a stream: the DOM-free slide model (tested in
+  `../tests/web/`) and `presenterState`, the slide list and highlighted names; `presenter-editor.js` — its editor
+  dialog (`presenterEditor`). Both load after leaderboard.js and share its globals
 - `overlay.html` / `overlay.js` and `control.html` / `control.js` — the stream pair: a transparent OBS browser source
   (two team banners with logo, name, score and hero-ban badge, tinted from the logo's average colour, plus a
   full-screen "big" scene, a map-timeline scene and one lineup scene per team — big logo and name on the team's banner
@@ -120,6 +123,9 @@ writes map a bodiless 404 to "This account is not an admin."
 - Beyond those two, localStorage holds only the incident toast's read marker (`ups_incidents_seen`) and the
   overlay's live-match keys (`ups_overlay_*`) — never the user's name, never where the user is. (The overlay's
   lineups do hold names: the toornament or typed names of the players shown on stream.)
+- `sessionStorage` holds one thing: the presenter's slide list and highlighted names, per tournament under
+  `ups_presenter_<id>` (`loadPresenterState` / `savePresenterState`), so a reload of the tab keeps them and closing
+  it drops them. Never in localStorage, never in the URL.
 
 ## Location state
 
@@ -171,8 +177,18 @@ privacy.html and incidents.html. The `.view-btn` tabs — Matches, Standings, Te
 `#view-bar` in main, between the tournament name and the matches' day tabs. Each view shows the main-area elements
 marked `data-view-panel="<view>"` and hides the rest. The matches load on page load whatever the view; every other view
 loads once, the first time it opens, through its entry in `VIEW_LOADERS` (app.js). The row above the grid also holds the
-stream-overlay dialog (links to overlay.html and control.html), "expand all" (one batched `POST /api/predictions` for
-the panels it opens) and "Save as image".
+Presenter button, the stream-overlay dialog (links to overlay.html and control.html), "expand all" (one batched
+`POST /api/predictions` for the panels it opens) and "Save as image".
+
+The Presenter button opens `#presenter-modal` (`presenterEditor` in presenter-editor.js), where a streamer builds a
+slide show: highlighted users as removable chips, added through a search over everyone with a match or league
+prediction (`filterNames`; Enter takes the first, the arrows walk the list, Escape closes only the list), and the
+slides in order with move up / down, Edit and remove. "+ Add slide" opens an inline form in its place (Matches: a day,
+a league and its groups; Standings: a table; Leaderboard: a panel and a tab), Edit opens it filled in. Every change
+goes to `presenterState` and straight to sessionStorage. Start (disabled with no slides) closes the dialog and starts
+the presentation at the first slide. The form's choices come from `loadMatches`, `loadStandingsRows`,
+`leaderboardData` and the names from one `POST /api/predictions` over every match plus `loadStandingPredictions`,
+loaded on every open; only the matches are required, a failed optional load leaves its type with nothing to offer.
 
 A stage of a bracket format (`BRACKET_STAGE_TYPES`) is drawn as a bracket instead of a day grid (bracket.js), inside the
 matches view — there is no sixth tab. Its matches never enter the section grid, and its nodes come from
@@ -391,9 +407,9 @@ mode shows; focus that had escaped the dialog re-enters at its top), the page be
 lands on `focusId` or the first control, then back on whatever opened it (the user button, not the menu item that
 hid with the menu, for the log-out confirmation). Dialogs stack: the top one holds the trap and the hidden page, an
 overlap hands them over, and closing the top gives them back to the one underneath. Driven through them: the image
-dialog, `#logout-modal` and `#overlay-info-modal` (static markup), and the control room's three pickers, whose box
-is built per open — `openModal` passes the backdrop, the dialog's only body-level ancestor, so hiding the page
-leaves the dialog visible.
+dialog, `#logout-modal`, `#overlay-info-modal` and `#presenter-modal` (static markup), and the control room's three
+pickers, whose box is built per open — `openModal` passes the backdrop, the dialog's only body-level ancestor, so
+hiding the page leaves the dialog visible.
 
 ## Save-as-image
 

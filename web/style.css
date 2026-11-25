@@ -1341,6 +1341,169 @@ th[aria-sort="descending"] .sort-btn::after {
     opacity: .5;
 }
 
+/* ============== Presenter ============== */
+/* The slide editor: wider than the other dialogs, scrolling inside itself once the slide
+   list outgrows the window. */
+#presenter-modal .nm-box {
+    width: min(560px, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+}
+
+#presenter-modal .form-select {
+    background-color: var(--form-bg);
+    border-color: var(--form-border);
+    color: var(--bs-body-color);
+}
+
+.presenter-heading {
+    margin-bottom: .5rem;
+    font-size: .7rem;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--bs-secondary-color);
+}
+
+/* The chips and the search box share one wrapping line. */
+.presenter-names {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .375rem;
+}
+
+#presenter-chips {
+    display: contents;
+}
+
+#presenter-name-search {
+    flex: 1 1 10rem;
+    width: auto;
+    min-width: 10rem;
+}
+
+.presenter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .125rem;
+    max-width: 100%;
+    padding: .125rem .25rem .125rem .625rem;
+    border: 1px solid var(--accent);
+    border-radius: 1rem;
+    font-size: .8125rem;
+}
+
+.presenter-chip-remove {
+    padding: 0 .3rem;
+    border: 0;
+    border-radius: 1rem;
+    background: none;
+    color: var(--bs-secondary-color);
+    line-height: 1.25;
+}
+
+.presenter-chip-remove:hover {
+    color: var(--bs-body-color);
+    background: rgba(128, 128, 128, 0.15);
+}
+
+/* In the flow under the search box rather than floating, so the scrolling box can't
+   cut it off. */
+.presenter-name-list {
+    position: static;
+    min-width: 0;
+    margin-top: .25rem;
+    padding: .25rem;
+}
+
+.presenter-name-item {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.presenter-name-item:focus-visible {
+    outline: none;
+    color: var(--bs-body-color);
+    background: rgba(128, 128, 128, 0.15);
+}
+
+.presenter-slides {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--bs-border-color);
+}
+
+.presenter-slide,
+.presenter-slides-empty {
+    padding: .375rem 0;
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+.presenter-slide {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    font-size: .875rem;
+}
+
+/* The slide the open form edits. */
+.presenter-slide.editing {
+    box-shadow: inset 2px 0 0 var(--accent);
+    padding-left: .5rem;
+}
+
+.presenter-slide-num {
+    flex: none;
+    min-width: 1.25rem;
+    text-align: right;
+    color: var(--bs-secondary-color);
+    font-variant-numeric: tabular-nums;
+}
+
+.presenter-slide-type {
+    flex: none;
+    width: 6.25rem;
+    font-size: .65rem;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--accent);
+}
+
+.presenter-slide-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.presenter-slide-actions {
+    display: flex;
+    flex: none;
+    gap: .25rem;
+}
+
+.presenter-slide-actions .btn {
+    padding: .1rem .45rem;
+    line-height: 1.25;
+}
+
+.presenter-form {
+    padding: .75rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: .5rem;
+    background: var(--bs-card-bg);
+}
+
+.presenter-types {
+    margin-bottom: .75rem;
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
 /* ============== Reduced motion ==============
    Stops the motion this file adds on its own; colour, border and underline
    feedback stays. The drag-to-pick slide is Web Animations and already gated
