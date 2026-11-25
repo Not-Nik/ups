@@ -160,18 +160,17 @@ const presenterEditor = {
     // ============== Slides ==============
     renderSlides() {
         const {slides} = presenterState;
-        const last = slides.length - 1;
-        const button = (action, i, text, label, disabled = false) =>
+        const button = (action, i, text, label) =>
             `<button type="button" class="btn btn-sm btn-outline-secondary" data-action="${action}" data-index="${i}"
-                     aria-label="${label} ${i + 1}"${disabled ? ' disabled' : ''}>${text}</button>`;
+                     aria-label="${label} ${i + 1}">${text}</button>`;
         $('presenter-slides').innerHTML = slides.length ? slides.map((slide, i) => `
-            <li class="presenter-slide${slide === this.draft?.slide ? ' editing' : ''}">
+            <li class="presenter-slide${slide === this.draft?.slide ? ' editing' : ''}" data-index="${i}">
+                <button type="button" class="pick-handle" aria-label="Move slide ${i + 1}"
+                        title="Drag, or use the arrow keys">&#8801;</button>
                 <span class="presenter-slide-num">${i + 1}</span>
                 <span class="presenter-slide-type">${escapeHtml(slideTypeLabel(slide))}</span>
                 <span class="presenter-slide-label" title="${escapeAttr(slideLabel(slide))}">${escapeHtml(slideLabel(slide))}</span>
                 <span class="presenter-slide-actions">
-                    ${button('up', i, '&uarr;', 'Move up slide', i === 0)}
-                    ${button('down', i, '&darr;', 'Move down slide', i === last)}
                     ${button('edit', i, 'Edit', 'Edit slide')}
                     ${button('remove', i, '&times;', 'Remove slide')}
                 </span>
@@ -179,11 +178,30 @@ const presenterEditor = {
         $('presenter-start').disabled = !slides.length;
     },
 
-    // Focus the first of `actions` that row `index` has enabled, else the Add button, or the
-    // open form in its place.
+    // After a drag or an arrow-key move (makePickable): the rows are already where they
+    // belong, so put the slides in their order and renumber the rows in place. Rendering
+    // the list again would drop the row under the pointer mid-drag.
+    syncSlideOrder() {
+        const rows = [...$('presenter-slides').querySelectorAll('.presenter-slide')];
+        const {slides} = presenterState;
+        slides.splice(0, slides.length, ...rows.map(row => slides[Number(row.dataset.index)]));
+        rows.forEach((row, i) => {
+            row.dataset.index = i;
+            row.querySelector('.presenter-slide-num').textContent = i + 1;
+            row.querySelector('.pick-handle').setAttribute('aria-label', `Move slide ${i + 1}`);
+            row.querySelectorAll('[data-action]').forEach(btn => {
+                btn.dataset.index = i;
+                btn.setAttribute('aria-label', `${btn.dataset.action === 'edit' ? 'Edit' : 'Remove'} slide ${i + 1}`);
+            });
+        });
+        storePresenterState();
+    },
+
+    // Focus the first of `actions` that row `index` has, else the Add button, or the open
+    // form in its place.
     focusSlide(index, ...actions) {
         const target = actions.map(action => $('presenter-slides')
-            .querySelector(`[data-action="${action}"][data-index="${index}"]:not([disabled])`)).find(Boolean);
+            .querySelector(`[data-action="${action}"][data-index="${index}"]`)).find(Boolean);
         (target ?? (this.draft ? $('presenter-form').querySelector('[data-type].active') : $('presenter-add-btn'))).focus();
     },
 
@@ -193,18 +211,11 @@ const presenterEditor = {
             this.openForm(slides[index]);
             return;
         }
-        if (action === 'remove') {
-            const [removed] = slides.splice(index, 1);
-            if (removed === this.draft?.slide) this.closeForm();
-        } else {
-            const to = index + (action === 'up' ? -1 : 1);
-            [slides[index], slides[to]] = [slides[to], slides[index]];
-            index = to;
-        }
+        const [removed] = slides.splice(index, 1);
+        if (removed === this.draft?.slide) this.closeForm();
         storePresenterState();
         this.renderSlides();
-        if (action === 'remove') this.focusSlide(Math.min(index, slides.length - 1), 'remove');
-        else this.focusSlide(index, action, action === 'up' ? 'down' : 'up');
+        this.focusSlide(Math.min(index, slides.length - 1), 'remove');
     },
 
     // ============== Add / edit form ==============
@@ -404,6 +415,7 @@ function bindPresenterEditor() {
         const btn = e.target.closest('button[data-action]');
         if (btn) editor.slideAction(btn.dataset.action, Number(btn.dataset.index));
     });
+    makePickable($('presenter-slides'), () => editor.syncSlideOrder(), {row: '.presenter-slide'});
     $('presenter-chips').addEventListener('click', e => {
         const btn = e.target.closest('.presenter-chip-remove');
         if (btn) editor.removeName(Number(btn.dataset.index));

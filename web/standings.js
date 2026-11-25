@@ -183,13 +183,14 @@ function slideRows(list, reorder, skip = null) {
 }
 
 // Reorder `list` by dragging a row's handle (mouse or touch) or with the arrow keys on
-// a focused handle. Calls onChange after every move.
-function makePickable(list, onChange) {
+// a focused handle. Calls onChange after every move. `row` is the rows' selector: the
+// "Your top N" list's by default, the presenter's slide list passes its own.
+function makePickable(list, onChange, {row: rowSelector = '.pick-row'} = {}) {
     list.addEventListener('pointerdown', e => {
         const handle = e.target.closest('.pick-handle');
         if (!handle || e.button !== 0) return;
         e.preventDefault();
-        const row = handle.closest('.pick-row');
+        const row = handle.closest(rowSelector);
         row.classList.add('dragging');
         // Where in the row it was grabbed, so that point stays under the pointer.
         const grab = e.clientY - row.getBoundingClientRect().top;
@@ -226,7 +227,7 @@ function makePickable(list, onChange) {
     });
     // Moves the neighbour rather than the row itself, so the handle keeps focus.
     list.addEventListener('keydown', e => {
-        const row = e.target.closest('.pick-handle')?.closest('.pick-row');
+        const row = e.target.closest('.pick-handle')?.closest(rowSelector);
         if (!row) return;
         const {previousElementSibling: prev, nextElementSibling: next} = row;
         if (e.key === 'ArrowUp' && prev) {

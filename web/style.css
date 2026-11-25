@@ -1430,6 +1430,8 @@ th[aria-sort="descending"] .sort-btn::after {
 }
 
 .presenter-slides {
+    /* The rows' offsetTop, which the drag reads, is measured from the list. */
+    position: relative;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -1447,6 +1449,18 @@ th[aria-sort="descending"] .sort-btn::after {
     align-items: center;
     gap: .5rem;
     font-size: .875rem;
+}
+
+/* Dragged by its .pick-handle (makePickable, the "Your top N" list's drag). */
+.presenter-slide.dragging {
+    position: relative;
+    z-index: 1;
+    background: var(--bs-body-bg);
+    box-shadow: 0 .25rem .75rem rgba(0, 0, 0, .3);
+}
+
+.presenter-slide.dragging .pick-handle {
+    cursor: grabbing;
 }
 
 /* The slide the open form edits. */

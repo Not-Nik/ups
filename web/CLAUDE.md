@@ -196,7 +196,8 @@ The Presenter button opens `#presenter-modal` (`presenterEditor` in presenter-ed
 tournament id is known, as the list is stored under it), where a streamer builds a
 slide show: highlighted users as removable chips, added through a search over everyone with a match or league
 prediction (`filterNames`; Enter takes the first, the arrows walk the list, Escape closes only the list), and the
-slides in order with move up / down, Edit and remove. "+ Add slide" opens an inline form in its place (Matches: a day,
+slides in order, dragged into a new order by their `.pick-handle` or moved with the arrow keys on a focused handle
+(`makePickable` from standings.js, the "Your top N" list's drag, given the slide rows' selector), with Edit and remove. "+ Add slide" opens an inline form in its place (Matches: a day,
 a league and its groups; Standings: a table; Leaderboard: a panel and a tab), Edit opens it filled in. Every change
 goes to `presenterState` and straight to sessionStorage. Start (disabled with no slides) closes the dialog and starts
 the presentation at the first slide. The form's choices come from `loadMatches`, `loadStandingsRows`,
