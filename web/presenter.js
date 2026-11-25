@@ -130,6 +130,13 @@ function savePresenterState(storage, tournamentId, st) {
     storage.setItem(PRESENTER_STORAGE_PREFIX + tournamentId, JSON.stringify(st));
 }
 
+// The tab a leaderboard slide shows: `stage` null is the panel-wide All (the first
+// category), otherwise the category of that name; null when it or the tab is gone.
+function findLeaderboardTab(categories, stage, tab) {
+    const category = stage === null ? categories[0] : categories.find(c => c.label === stage);
+    return category?.tabs.find(t => t.label === tab) ?? null;
+}
+
 const PRESENTER_TYPE_LABELS = {matches: 'Matches', standings: 'Standings', leaderboard: 'Leaderboard'};
 const slideTypeLabel = slide => PRESENTER_TYPE_LABELS[slide.type];
 

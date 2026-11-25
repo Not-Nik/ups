@@ -229,20 +229,38 @@ const subgroupTable = (rows, columns, empty, tables = null) => rows.length
     ? leaderboardTable(rows, columns, tables)
     : statusLine({text: empty});
 
+// The tab lists of the two panels carry `rank`, the rows a tab shows without building
+// it, so another view (the presenter) can rank a tab on its own; `leaderboardBuild`
+// turns that into the tab the panel draws.
+const leaderboardBuild = categories => categories.map(category => ({
+    ...category,
+    tabs: category.tabs.map(({label, rank}) => ({
+        label,
+        build: () => {
+            const {rows, columns, empty, tables} = rank();
+            return subgroupTable(rows, columns, empty, tables);
+        },
+    })),
+}));
+
 // Everyone on the tournament's leagues, then everyone on one stage or group.
 // Every table scores with the weights of the whole tournament, so a group's own table
 // tops out at the share it adds to the total. The Leagues column counts the groups a
 // score spans, which a group's table doesn't need. Each name links to its picks in the
 // Standings view: the tab's group, or on an All tab the first of its groups they predicted.
-function leagueLeaderboard(standingRows, standingPicks) {
+function leagueLeaderboardCategories(standingRows, standingPicks) {
     const weights = groupWeights(standingRows);
-    return leaderboardTabs([
+    return [
         {
             label: ALL_TAB,
             tabs: [{
                 label: ALL_TAB,
-                build: () => subgroupTable(rankLeaguePredictions(standingRows, standingPicks, weights), LEAGUE_COLUMNS,
-                    'No league predictions yet.', predictorTables(standingRows, standingRows, standingPicks)),
+                rank: () => ({
+                    rows: rankLeaguePredictions(standingRows, standingPicks, weights),
+                    columns: LEAGUE_COLUMNS,
+                    empty: 'No league predictions yet.',
+                    tables: predictorTables(standingRows, standingRows, standingPicks),
+                }),
             }],
         },
         ...stageCategories(standingRows, groupSubgroupKey, (label, items) => {
@@ -252,22 +270,33 @@ function leagueLeaderboard(standingRows, standingPicks) {
             const max = [...groups].reduce((sum, g) => sum + weights.get(g), 0);
             return {
                 label,
-                build: () => subgroupTable(rankLeaguePredictions(items, picks, weights), leagueGroupColumns(max),
-                    'No predictions on this league yet.', predictorTables(items, standingRows, picks)),
+                rank: () => ({
+                    rows: rankLeaguePredictions(items, picks, weights),
+                    columns: leagueGroupColumns(max),
+                    empty: 'No predictions on this league yet.',
+                    tables: predictorTables(items, standingRows, picks),
+                }),
             };
         }),
-    ]);
+    ];
 }
 
+const leagueLeaderboard = (standingRows, standingPicks) =>
+    leaderboardTabs(leaderboardBuild(leagueLeaderboardCategories(standingRows, standingPicks)));
+
 // Everyone on the tournament's finished matches, then everyone on one group of matches.
-function matchLeaderboard(matches, predictions) {
-    return leaderboardTabs([
+function matchLeaderboardCategories(matches, predictions) {
+    return [
         {
             label: ALL_TAB,
             tabs: [{
                 label: ALL_TAB,
-                build: () => subgroupTable(rankLeaderboard(matches, predictions), LEADERBOARD_COLUMNS,
-                    'No predictions on finished matches yet.'),
+                rank: () => ({
+                    rows: rankLeaderboard(matches, predictions),
+                    columns: LEADERBOARD_COLUMNS,
+                    empty: 'No predictions on finished matches yet.',
+                    tables: null,
+                }),
             }],
         },
         ...stageCategories(matches, matchSubgroupKey, (label, items) => {
@@ -276,28 +305,41 @@ function matchLeaderboard(matches, predictions) {
             if (!picks.length) return null;
             return {
                 label,
-                build: () => subgroupTable(rankLeaderboard(items, picks), LEADERBOARD_COLUMNS,
-                    'No predictions on these matches yet.'),
+                rank: () => ({
+                    rows: rankLeaderboard(items, picks),
+                    columns: LEADERBOARD_COLUMNS,
+                    empty: 'No predictions on these matches yet.',
+                    tables: null,
+                }),
             };
         }),
+    ];
+}
+
+const matchLeaderboard = (matches, predictions) =>
+    leaderboardTabs(leaderboardBuild(matchLeaderboardCategories(matches, predictions)));
+
+// What both panels rank, from the loads the other views already ran, so opening the
+// Leaderboard (or a presenter slide) never asks the server for them again. `matches`
+// holds the finished ones only.
+async function leaderboardData(id) {
+    const [allMatches, standingRows, standingPicks] = await Promise.all([
+        loadMatches(id),
+        loadStandingsRows(id),
+        loadStandingPredictions(id),
     ]);
+    const matches = allMatches.filter(m => m.score_a != null && m.score_b != null);
+    const predictions = matches.length
+        ? await api('/api/predictions', {method: 'POST', body: matches.map(m => m.id)})
+        : [];
+    return {matches, predictions, standingRows, standingPicks};
 }
 
 async function renderLeaderboard(id) {
     const root = $('leaderboard');
     renderStatus(root, {text: 'Loading…'});
     try {
-        // The matches and standings of the page, from the same loads the other views
-        // already ran, so opening this one never asks the server for them again.
-        const [allMatches, standingRows, standingPicks] = await Promise.all([
-            loadMatches(id),
-            loadStandingsRows(id),
-            loadStandingPredictions(id),
-        ]);
-        const matches = allMatches.filter(m => m.score_a != null && m.score_b != null);
-        const predictions = matches.length
-            ? await api('/api/predictions', {method: 'POST', body: matches.map(m => m.id)})
-            : [];
+        const {matches, predictions, standingRows, standingPicks} = await leaderboardData(id);
         // League predictions come first.
         const panels = [
             {label: 'League predictions', node: leagueLeaderboard(standingRows, standingPicks)},
@@ -386,7 +428,9 @@ const leagueGroupColumns = max => {
 // is stable, so ties keep that order either way. The rank shown is always the points rank.
 // `tables` (name -> ?table= param, from predictorTables) turns the names into links to
 // their picks in the Standings view; a name it lacks stays plain text.
-function leaderboardTable(rows, columns, tables = null) {
+// `highlight` (a Set of names) is the presenter's: it marks those rows instead of
+// adding the "You" marker.
+function leaderboardTable(rows, columns, tables = null, {highlight = null} = {}) {
     const {card, trs} = sortableTable(rows, columns, {
         sortKey: 'rank',
         tableClass: 'leaderboard-table',
@@ -397,6 +441,10 @@ function leaderboardTable(rows, columns, tables = null) {
     trs.forEach((tr, r) => {
         const table = tables?.get(r.name);
         if (table) tr.querySelector('.standings-team').replaceChildren(predictorLink(r.name, table));
+        if (highlight) {
+            tr.classList.toggle('presenter-highlight', highlight.has(r.name));
+            return;
+        }
         if (r.name !== me) return;
         tr.querySelector('.standings-team').append(' ', makeEl('span', {
             className: 'leaderboard-you',
