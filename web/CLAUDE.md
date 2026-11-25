@@ -192,7 +192,7 @@ loaded on every open; only the matches are required, a failed optional load leav
 
 Presenting (`startPresentation` / `stopPresentation` / `showSlide`, presenter.js) shows `#presenter`, a layer over
 everything (toasts included; `body.presenting` hides them), and asks for full screen on it; a refusal leaves the layer
-covering the window. Its `#presenter-stage` is a fixed 1280×720 box scaled to the window with CSS `zoom` and
+covering the window. Its `#presenter-frame` holds `#presenter-stage`, a fixed 1280×720 box, and the counter overlaying its bottom-right corner; the frame is scaled to the window with CSS `zoom` and
 letterboxed on black, every size on it in px, so a slide looks the same at any window size; a taller slide scrolls
 inside the stage (no scrollbar). Keys (on `#presenter`, `stepSlide`): → / PageDown / Space next, ← / PageUp previous,
 Home / End first / last, nothing past either end; ↑ / ↓ scroll by a tenth of the stage, as does the wheel; Escape, or
@@ -208,6 +208,12 @@ names, the final score coloured as on the main card, no inputs or links), each w
 picked scores (`mostPicked`) and a row per highlighted user (`highlightPicks`: a dash without a pick, green/red once
 the match is finished). Predictions come through the panels' per-match `predictions:<id>` cache, one batched POST for
 the misses. A slide whose day, league or groups are gone says so.
+A standings slide is one group's `standingsTable` in position order (title `slideLabel`) with the C column from
+`crowdAverages` where the group has picks; no dropdown, "Your top N" box or sort clicks. A leaderboard slide is the
+full table of one panel's tab (`leaderboardTable` with the tab's columns, from `leaderboardData`), the stage
+scrolling it; names are plain text, no "You", and highlighted users' rows carry `.presenter-highlight` (the accent
+tint). Inside `#presenter` links and sort buttons ignore the pointer, sort arrows and the exact-score bubble are
+not drawn. A leaderboard tab with no rows shows its `empty` line.
 
 A stage of a bracket format (`BRACKET_STAGE_TYPES`) is drawn as a bracket instead of a day grid (bracket.js), inside the
 matches view — there is no sixth tab. Its matches never enter the section grid, and its nodes come from

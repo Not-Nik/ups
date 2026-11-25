@@ -185,11 +185,11 @@ const presenter = {
 
 const presenting = () => !$('presenter').classList.contains('d-none');
 
-// The same layout at every window size: the stage is scaled as a whole, letterboxed.
+// The same layout at every window size: the stage and its counter are scaled as a whole,
+// letterboxed.
 function presenterFit() {
     const zoom = Math.min(innerWidth / PRESENTER_STAGE_WIDTH, innerHeight / PRESENTER_STAGE_HEIGHT);
-    $('presenter-stage').style.zoom = zoom;
-    $('presenter-counter').style.zoom = zoom;
+    $('presenter-frame').style.zoom = zoom;
 }
 
 // Starts at slide `index`; does nothing without slides. Full screen is asked for, and the
@@ -294,6 +294,18 @@ async function slideData(slide, tournamentId, fresh) {
             const ids = sections.flatMap(section => section.matches.map(m => m.id));
             return {sections, predictions: ids.length ? await presenterPredictions(ids, fresh) : new Map()};
         }
+        case 'standings': {
+            if (fresh) ['standings', 'standings-predictions'].forEach(key => invalidateLoad(`${key}:${tournamentId}`));
+            const [rows, picks] = await Promise.all([
+                loadStandingsRows(tournamentId),
+                // A failed load of everyone's picks costs the C column and nothing else.
+                tryFetch(() => loadStandingPredictions(tournamentId)).then(all => all ?? []),
+            ]);
+            return {rows, picks};
+        }
+        case 'leaderboard':
+            if (fresh) ['matches', 'standings', 'standings-predictions'].forEach(key => invalidateLoad(`${key}:${tournamentId}`));
+            return leaderboardData(tournamentId);
         default:
             return null;
     }
@@ -306,9 +318,45 @@ function renderSlide(slide, data) {
     switch (slide.type) {
         case 'matches':
             return data.sections.length ? presenterMatchesSlide(slide, data) : presenterGoneLine();
+        case 'standings':
+            return presenterStandingsSlide(slide, data);
+        case 'leaderboard':
+            return presenterLeaderboardSlide(slide, data);
         default:
             return presenterGoneLine();
     }
+}
+
+// ============== Standings and leaderboard slides ==============
+const presenterSlideTitle = slide => `<h1 class="slide-title">${escapeHtml(slideLabel(slide))}</h1>`;
+
+// One group's standings table in position order, with its C column where anyone predicted
+// the group; the table's own dropdown, "Your top N" box and sort clicks are not built.
+function presenterStandingsSlide(slide, {rows, picks}) {
+    const table = findStandingsTable(standingsStages(rows), slide.table);
+    if (!table) return presenterGoneLine();
+    const {group_id} = table.rows[0];
+    const crowd = crowdAverages(table.rows, picks.filter(p => p.group_id === group_id));
+    const root = makeEl('div', {className: 'slide-standings'});
+    root.insertAdjacentHTML('beforeend', presenterSlideTitle(slide));
+    root.append(standingsTable(table.rows, crowd && crowdColumn(crowd), {sort: {key: 'position', asc: true}}).card);
+    return root;
+}
+
+// One tab of one panel, its whole table; the stage scrolls it.
+function presenterLeaderboardSlide(slide, {matches, predictions, standingRows, standingPicks}) {
+    const categories = slide.panel === 'league'
+        ? leagueLeaderboardCategories(standingRows, standingPicks)
+        : matchLeaderboardCategories(matches, predictions);
+    const tab = findLeaderboardTab(categories, slide.stage, slide.tab);
+    if (!tab) return presenterGoneLine();
+    const {rows, columns, empty} = tab.rank();
+    const root = makeEl('div', {className: 'slide-leaderboard'});
+    root.insertAdjacentHTML('beforeend', presenterSlideTitle(slide));
+    root.append(rows.length
+        ? leaderboardTable(rows, columns, null, {highlight: new Set(presenterState.highlight)})
+        : statusLine({text: empty}));
+    return root;
 }
 
 // ============== Match slides ==============
