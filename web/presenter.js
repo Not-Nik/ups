@@ -416,7 +416,7 @@ const presenterTeamRowHTML = ({name, logo, score, other, color, side}) => `
 // Who the crowd backs: team A, draws (only where there are any) and team B, the larger of
 // A and B in the accent colour. A share under PRESENTER_SPLIT_LABEL_MIN % keeps its segment
 // but not its number, which would run over the next one.
-const PRESENTER_SPLIT_LABEL_MIN = 8;
+const PRESENTER_SPLIT_LABEL_MIN = 16;
 
 function presenterSplitHTML(predictions) {
     const split = crowdSplit(predictions);
@@ -446,15 +446,17 @@ function presenterTopHTML(predictions) {
         </div>`;
 }
 
+// One row per highlighted user, in the predictions panel's own row markup
+// (predictionRowHTML's), the pick coloured once the match has a result.
 function presenterPicksHTML(predictions, match) {
     const rows = highlightPicks(predictions, presenterState.highlight, match);
     if (!rows.length) return '';
     return `
         <div class="presenter-picks">
             ${rows.map(({name, text, cls}) => `
-                <div class="presenter-pick">
-                    <span class="presenter-pick-name">${escapeHtml(name)}</span>
-                    <span class="presenter-pick-text ${text === null ? 'text-secondary' : cls}">${escapeHtml(text ?? '–')}</span>
+                <div class="d-flex justify-content-between align-items-baseline gap-3 py-1">
+                    <span class="small text-truncate">${escapeHtml(name)}</span>
+                    <span class="small fw-semibold text-nowrap flex-shrink-0 ${text === null || !cls ? 'text-secondary' : cls}">${escapeHtml(text ?? '–')}</span>
                 </div>`).join('')}
         </div>`;
 }

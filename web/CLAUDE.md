@@ -208,7 +208,8 @@ Presenting (`startPresentation` / `stopPresentation` / `showSlide`, presenter.js
 everything (toasts included; `body.presenting` hides them), and asks for full screen on it; a refusal leaves the layer
 covering the window. Its `#presenter-frame` holds `#presenter-stage`, a fixed 1280×720 box, and the counter overlaying its bottom-right corner; the frame is scaled to the window with CSS `zoom` and
 letterboxed on black, every size on it in px, so a slide looks the same at any window size; a taller slide scrolls
-inside the stage (no scrollbar). Keys (on `#presenter`, `stepSlide`): → / PageDown / Space next, ← / PageUp previous,
+inside the stage (no scrollbar), and a shorter one sits in its vertical middle (the stage is a flex column, its slide
+auto-margined). Keys (on `#presenter`, `stepSlide`): → / PageDown / Space next, ← / PageUp previous,
 Home / End first / last, nothing past either end; ↑ / ↓ scroll by a tenth of the stage, as does the wheel; Escape, or
 the browser leaving full screen (`fullscreenchange`, the only signal when the browser swallows Escape), stops and
 reopens the editor with the list intact. `#presenter-counter` shows "2 / 5" for 1.2 s after each change. A slide's data
@@ -218,12 +219,13 @@ key it reads is invalidated unless this presentation reloaded that key less than
 for it once; every 60 s while it stays up all its keys are;
 a reload keeps the previous render and the scroll, "Loading…" or "Failed to load this slide." only show on a slide
 with nothing rendered yet, and a load overtaken by a later one (`presenter.token`) is dropped. A matches slide: the
-stage and day as title, then per section its `.section-header` and a four-column grid of the match cards (logos,
-names, the final score coloured as on the main card, no inputs or links), each with the crowd's split bar
-(`crowdSplit`: A / draws / B, the larger of A and B in `--accent`, no number on a share under 8 %; "No predictions
+stage and day as title, then per section its `.section-header` and a grid of the match cards, five a line, in
+the main page's own card styles and sizes (`.slide-matches` resets the stage's 20px to 1rem; logos, names, the final
+score coloured as on the main card, no inputs, toggle or links), each with the crowd's split bar
+(`crowdSplit`: A / draws / B, the larger of A and B in `--accent`, no number on a share under 16 %; "No predictions
 yet." without any), the three most
-picked scores (`mostPicked`) and a row per highlighted user (`highlightPicks`: a dash without a pick, green/red once
-the match is finished). Predictions come through the panels' per-match `predictions:<id>` cache, one batched POST for
+picked scores (`mostPicked`) and a row per highlighted user in the predictions panel's row markup (`highlightPicks`: a
+dash without a pick, green/red once the match is finished). Predictions come through the panels' per-match `predictions:<id>` cache, one batched POST for
 the misses. A slide whose day, league or groups are gone says so; a bracket stage is never offered nor shown (`presenterIsLeagueMatch`),
 even where its round shares a league day's name.
 A standings slide is one group's `standingsTable` in position order (title `slideLabel`) with the C column from

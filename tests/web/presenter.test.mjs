@@ -200,14 +200,16 @@ test('loadPresenterState drops slides whose fields don\'t fit their type', () =>
     run(`sessionStorage.setItem('ups_presenter_11', ${J(J({highlight: [], slides: [...bad, ...good]}))})`);
     assert.deepEqual(plain(run('loadPresenterState(sessionStorage, 11)')), {highlight: [], slides: good});
 });
-test('the split bar leaves out the number of a share under 8 %, not its segment', () => {
+test('the split bar leaves out the number of a share under 16 %, not its segment', () => {
     const preds = [...Array(13)].map((_, i) => p(`W${i}`, 3, 1)).concat([p('L', 1, 3)]); // 1 of 14: 7 %
     const html = run(`presenterSplitHTML(${J(preds)})`);
     assert.match(html, />93%</);
     assert.doesNotMatch(html, />7%</);
     assert.match(html, /presenter-split-b" style="width: 7\.14/);
-    const even = run(`presenterSplitHTML(${J([...preds, p('L2', 1, 3)])})`); // 2 of 15: 13 %
-    assert.match(even, />13%</);
+    const small = run(`presenterSplitHTML(${J([...preds, p('L2', 1, 3)])})`); // 2 of 15: 13 %
+    assert.doesNotMatch(small, />13%</);
+    const fits = run(`presenterSplitHTML(${J([...preds, p('L2', 1, 3), p('L3', 1, 3)])})`); // 3 of 16: 19 %
+    assert.match(fits, />19%</);
 });
 test('the editor does not open before the tournament is known', () => {
     run('presenterState = null; state.activeTournament = null; presenterEditor.open()');

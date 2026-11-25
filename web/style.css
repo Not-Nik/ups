@@ -1567,6 +1567,16 @@ body.presenting #incident-toast {
     color: var(--bs-body-color);
     font-size: 20px;
     line-height: 1.4;
+    /* A slide shorter than the stage sits in its middle (the auto margins below); a taller
+       one starts at the top and scrolls, as the margins drop to nothing. */
+    display: flex;
+    flex-direction: column;
+}
+
+.presenter-stage > * {
+    flex: none;
+    margin-top: auto;
+    margin-bottom: auto;
 }
 
 .presenter-stage::-webkit-scrollbar {
@@ -1603,58 +1613,45 @@ body.presenting #incident-toast {
     line-height: 1.2;
 }
 
-.presenter-stage .section-header {
-    margin: 22px 0 10px;
+.presenter-stage .slide-title + .section-header {
     padding-top: 0;
 }
 
-.presenter-stage .slide-title + .section-header {
-    margin-top: 4px;
+/* A match slide is the matches view's grid, five cards a line: its cards, headers and
+   type at the main page's own sizes (their rem sizes, scaled by the stage's zoom). */
+.presenter-stage .slide-matches {
+    font-size: 1rem;
+    line-height: 1.5;
 }
 
-.presenter-stage .section-title {
-    font-size: 15px;
+.presenter-stage .slide-matches .section-header {
+    margin-top: 1rem;
+    margin-bottom: .5rem;
+}
+
+.presenter-stage .slide-matches .slide-title + .section-header {
+    margin-top: 0;
 }
 
 .presenter-stage .matches-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
+/* No predictions toggle under the scores, so the body keeps its bottom padding. */
 .presenter-stage .presenter-card > .card-body {
-    padding: 14px 16px 16px;
-}
-
-.presenter-stage .team-row {
-    gap: 10px;
-    min-height: 40px;
-}
-
-.presenter-stage .team-logo {
-    width: 32px;
-    height: 32px;
-}
-
-.presenter-stage .team-name {
-    font-size: 20px;
-}
-
-.presenter-stage .actual-score {
-    min-width: 24px;
-    font-size: 22px;
-    font-weight: 700;
+    padding-bottom: var(--bs-card-spacer-y);
 }
 
 /* The crowd's split: team A, draws, team B, sized by share (inline widths). The larger of
    A and B is in the accent colour. A share's number sits at its own end of the bar; a share
-   under 8 % has none (presenter.js), as it would run over the next segment. */
+   under 16 % has none (presenter.js), as it would run over the next segment. */
 .presenter-split {
     display: flex;
-    height: 30px;
-    margin-top: 12px;
-    border-radius: 6px;
+    height: 1.5rem;
+    margin-top: .75rem;
+    border-radius: .375rem;
     overflow: hidden;
-    font-size: 16px;
+    font-size: .75rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
 }
@@ -1675,7 +1672,7 @@ body.presenting #incident-toast {
 .presenter-split > span > span {
     position: relative;
     z-index: 1;
-    padding: 0 10px;
+    padding: 0 .25rem;
 }
 
 .presenter-split-b {
@@ -1692,9 +1689,9 @@ body.presenting #incident-toast {
 }
 
 .presenter-split-none {
-    margin: 12px 0 0;
-    font-size: 16px;
-    line-height: 30px;
+    margin: .75rem 0 0;
+    font-size: .875rem;
+    line-height: 1.5rem;
     text-align: center;
 }
 
@@ -1702,9 +1699,9 @@ body.presenting #incident-toast {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    column-gap: 10px;
-    margin-top: 10px;
-    font-size: 16px;
+    column-gap: .5rem;
+    margin-top: .5rem;
+    font-size: .875rem;
     font-variant-numeric: tabular-nums;
 }
 
@@ -1713,7 +1710,7 @@ body.presenting #incident-toast {
 }
 
 .presenter-label {
-    font-size: 12px;
+    font-size: .7rem;
     font-weight: 600;
     letter-spacing: .08em;
     text-transform: uppercase;
@@ -1815,30 +1812,9 @@ body.presenting #incident-toast {
 }
 
 .presenter-picks {
-    margin-top: 10px;
-    padding-top: 8px;
+    margin-top: .5rem;
+    padding-top: .25rem;
     border-top: 1px solid var(--bs-border-color);
-}
-
-.presenter-pick {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    font-size: 18px;
-    line-height: 1.5;
-}
-
-.presenter-pick-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.presenter-pick-text {
-    flex-shrink: 0;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
 }
 
 /* ============== Reduced motion ==============
