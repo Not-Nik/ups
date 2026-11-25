@@ -30,7 +30,7 @@ const activeStandingsTable = () => standings.active;
 const activeStandingsPredictor = () => standings.predictor;
 
 const stageOfTable = param => standings.stages.find(s => s.tables.some(t => t.param === param));
-const tableOf = param => stageOfTable(param)?.tables.find(t => t.param === param);
+const tableOf = param => findStandingsTable(standings.stages, param);
 
 // The table `param` names among `stages` (as standingsStages returns them), or null.
 function findStandingsTable(stages, param) {

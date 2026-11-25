@@ -6,7 +6,6 @@ const PRESENTER_STORAGE_PREFIX = 'ups_presenter_';
 const PRESENTER_REFRESH_MS = 60000;
 const PRESENTER_MIN_RELOAD_MS = 30000;
 const PRESENTER_KEYS = {ArrowRight: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, PageUp: -1, Home: 'first', End: 'last'};
-const PRESENTER_SLIDE_TYPES = ['matches', 'standings', 'leaderboard'];
 
 // How a match's picks split: team A wins, draws, team B wins. A percentage pick counts for
 // its larger side and not at all at 50:50. Null when nothing counts.
@@ -62,9 +61,10 @@ function presenterDays(matches) {
     return [...days].sort(compareDays).map(day => ({day, label: presenterDayLabel(day)}));
 }
 
-// The stages with matches on a day, in league order.
+// The stages with league matches on a day, in league order. A bracket's round can share a
+// league day's name, and its stage is no league.
 function presenterStages(matches, day) {
-    const stages = new Set(matches.filter(m => dayKey(m) === day).map(m => m.stage_name));
+    const stages = new Set(matches.filter(m => presenterIsLeagueMatch(m) && dayKey(m) === day).map(m => m.stage_name));
     return [...stages].sort((a, b) => ligaRank(a) - ligaRank(b) || a.localeCompare(b));
 }
 
@@ -76,9 +76,10 @@ function presenterGroups(matches, day, stage) {
     return [...groups].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
 }
 
-// The matches a matches slide shows, as sections in the tab bar's order.
+// The league matches a matches slide shows, as sections in the tab bar's order.
 function slideSections(matches, slide) {
-    const chosen = matches.filter(m => dayKey(m) === slide.day && m.stage_name === slide.stage
+    const chosen = matches.filter(m => presenterIsLeagueMatch(m)
+        && dayKey(m) === slide.day && m.stage_name === slide.stage
         && (!slide.groups.length || slide.groups.includes(m.group_name)));
     return [...groupBy(chosen, sectionKey)]
         .map(([key, items]) => ({key, matches: items.map(([m]) => m)}))
@@ -108,6 +109,22 @@ function stepSlide(index, key, count) {
 
 const isStale = (fetchedAt, now) => fetchedAt === undefined || now - fetchedAt >= PRESENTER_MIN_RELOAD_MS;
 
+// Whether a stored slide has the fields its type is drawn and edited from.
+function presenterSlideValid(s) {
+    if (!s || typeof s !== 'object') return false;
+    const text = x => typeof x === 'string';
+    switch (s.type) {
+        case 'matches':
+            return text(s.day) && text(s.stage) && Array.isArray(s.groups) && s.groups.every(text);
+        case 'standings':
+            return text(s.table);
+        case 'leaderboard':
+            return (s.panel === 'league' || s.panel === 'matches') && (s.stage === null || text(s.stage)) && text(s.tab);
+        default:
+            return false;
+    }
+}
+
 function loadPresenterState(storage, tournamentId) {
     const empty = {highlight: [], slides: []};
     let data;
@@ -120,9 +137,7 @@ function loadPresenterState(storage, tournamentId) {
     const list = Array.isArray;
     return {
         highlight: list(data.highlight) ? data.highlight.filter(name => typeof name === 'string') : [],
-        slides: list(data.slides)
-            ? data.slides.filter(s => s && typeof s === 'object' && PRESENTER_SLIDE_TYPES.includes(s.type))
-            : [],
+        slides: list(data.slides) ? data.slides.filter(presenterSlideValid) : [],
     };
 }
 
@@ -168,8 +183,9 @@ function storePresenterState() {
 
 // ============== Presentation ==============
 // The #presenter layer: one slide at a time on a fixed 16:9 stage, scaled to the window,
-// driven by the keyboard. A slide's data comes from the loaders the views share and is
-// refreshed on arrival (unless fetched in the last 30 s) and every minute it stays up.
+// driven by the keyboard. A slide's data comes from the loaders the views share; on arrival
+// each cache key it reads is reloaded unless that key was fetched in the last 30 s (by this
+// slide or another), and all of them every minute the slide stays up.
 const PRESENTER_STAGE_WIDTH = 1280;
 const PRESENTER_STAGE_HEIGHT = 720;
 const PRESENTER_COUNTER_MS = 1200;
@@ -177,7 +193,7 @@ const PRESENTER_COUNTER_MS = 1200;
 const presenter = {
     index: 0,
     token: 0,             // bumped by every load and by leaving; a load renders only if still current
-    fetchedAt: new Map(), // slide index -> when its data last loaded
+    keyFetched: new Map(), // cache key -> when this presentation last reloaded it
     rendered: new Map(),  // slide index -> its last render, put back up while a reload runs
     timer: null,          // the minute reload of the slide on screen
     counterTimer: null,
@@ -198,7 +214,7 @@ function startPresentation(index = 0) {
     const count = presenterState?.slides.length ?? 0;
     if (!count) return;
     const layer = $('presenter');
-    presenter.fetchedAt.clear();
+    presenter.keyFetched.clear();
     presenter.rendered.clear();
     show(layer);
     document.body.classList.add('presenting');
@@ -229,7 +245,8 @@ function stopPresentation() {
 }
 
 // Puts slide `index` up: its last render if it has one, else "Loading…", scrolled to the
-// top, then loads it. The minute reload starts over with every slide.
+// top, then loads it, reloading only its stale keys. The minute reload, forcing all of
+// them, starts over with every slide.
 function showSlide(index) {
     const count = presenterState.slides.length;
     if (!count) return;
@@ -246,19 +263,18 @@ function showSlide(index) {
 
     clearInterval(presenter.timer);
     presenter.timer = setInterval(() => presenterLoad(presenter.index, true), PRESENTER_REFRESH_MS);
-    presenterLoad(index, isStale(presenter.fetchedAt.get(index), Date.now()));
+    presenterLoad(index, false);
 }
 
-// Loads slide `index` (from the server when `fresh`, else from the cache where it can)
+// Loads slide `index` (every key from the server when `force`, else only the stale ones)
 // and swaps the render in, keeping the scroll. A failure keeps what is on screen.
-async function presenterLoad(index, fresh) {
+async function presenterLoad(index, force) {
     const token = ++presenter.token;
     const slide = presenterState.slides[index];
     const stage = $('presenter-stage');
     let el;
     try {
-        const data = await slideData(slide, state.activeTournament, fresh);
-        presenter.fetchedAt.set(index, Date.now());
+        const data = await slideData(slide, state.activeTournament, force);
         if (token !== presenter.token) return;
         el = renderSlide(slide, data);
     } catch (err) {
@@ -273,11 +289,23 @@ async function presenterLoad(index, fresh) {
     stage.scrollTop = top;
 }
 
+// Drops the cached loads of `keys` that are due: all of them when `force`, else those this
+// presentation hasn't reloaded in the last 30 s. A dropped key counts as fetched now; should
+// its reload fail, the cache drops the failure and the next read tries again anyway.
+function presenterRefreshKeys(keys, force) {
+    const now = Date.now();
+    for (const key of keys) {
+        if (!force && !isStale(presenter.keyFetched.get(key), now)) continue;
+        invalidateLoad(key);
+        presenter.keyFetched.set(key, now);
+    }
+}
+
 // The predictions of the matches with these ids, per match id, through the per-match cache
 // the match cards' panels read (one batched POST for all the misses, as in app.js's
-// openAllPredictions). `fresh` drops the cached ones first.
-async function presenterPredictions(ids, fresh) {
-    if (fresh) ids.forEach(id => invalidateLoad(`predictions:${id}`));
+// openAllPredictions). Each match's key is refreshed on its own.
+async function presenterPredictions(ids, force) {
+    presenterRefreshKeys(ids.map(id => `predictions:${id}`), force);
     let batch;
     const loadBatch = () => batch ??= api('/api/predictions', {method: 'POST', body: ids});
     const lists = await Promise.all(ids.map(id => cachedLoad(`predictions:${id}`,
@@ -285,17 +313,19 @@ async function presenterPredictions(ids, fresh) {
     return new Map(ids.map((id, i) => [id, lists[i]]));
 }
 
-// What a slide shows, for renderSlide. `fresh` drops its cached loads first.
-async function slideData(slide, tournamentId, fresh) {
+// What a slide shows, for renderSlide, its due cached loads dropped first (presenterRefreshKeys).
+// The leaderboard's predictions POST has no cache and runs every time.
+async function slideData(slide, tournamentId, force) {
+    const refresh = names => presenterRefreshKeys(names.map(name => `${name}:${tournamentId}`), force);
     switch (slide.type) {
         case 'matches': {
-            if (fresh) invalidateLoad(`matches:${tournamentId}`);
+            refresh(['matches']);
             const sections = slideSections(await loadMatches(tournamentId), slide);
             const ids = sections.flatMap(section => section.matches.map(m => m.id));
-            return {sections, predictions: ids.length ? await presenterPredictions(ids, fresh) : new Map()};
+            return {sections, predictions: ids.length ? await presenterPredictions(ids, force) : new Map()};
         }
         case 'standings': {
-            if (fresh) ['standings', 'standings-predictions'].forEach(key => invalidateLoad(`${key}:${tournamentId}`));
+            refresh(['standings', 'standings-predictions']);
             const [rows, picks] = await Promise.all([
                 loadStandingsRows(tournamentId),
                 // A failed load of everyone's picks costs the C column and nothing else.
@@ -304,7 +334,7 @@ async function slideData(slide, tournamentId, fresh) {
             return {rows, picks};
         }
         case 'leaderboard':
-            if (fresh) ['matches', 'standings', 'standings-predictions'].forEach(key => invalidateLoad(`${key}:${tournamentId}`));
+            refresh(['matches', 'standings', 'standings-predictions']);
             return leaderboardData(tournamentId);
         default:
             return null;
@@ -384,19 +414,25 @@ const presenterTeamRowHTML = ({name, logo, score, other, color, side}) => `
     </div>`;
 
 // Who the crowd backs: team A, draws (only where there are any) and team B, the larger of
-// A and B in the accent colour.
+// A and B in the accent colour. A share under PRESENTER_SPLIT_LABEL_MIN % keeps its segment
+// but not its number, which would run over the next one.
+const PRESENTER_SPLIT_LABEL_MIN = 8;
+
 function presenterSplitHTML(predictions) {
     const split = crowdSplit(predictions);
     if (!split) return '<p class="presenter-split-none text-secondary">No predictions yet.</p>';
     const share = n => 100 * n / split.total;
     const lead = side => split[side] > split[OTHER_SIDE[side]] ? ' presenter-split-lead' : '';
-    const segment = (side, label) =>
-        `<span class="presenter-split-${side}${lead(side)}" style="width: ${share(split[side])}%"><span>${label}</span></span>`;
+    const segment = side => {
+        const width = share(split[side]);
+        const label = width >= PRESENTER_SPLIT_LABEL_MIN ? `<span>${Math.round(width)}%</span>` : '';
+        return `<span class="presenter-split-${side}${lead(side)}" style="width: ${width}%">${label}</span>`;
+    };
     return `
         <div class="presenter-split">
-            ${segment('a', `${Math.round(share(split.a))}%`)}
+            ${segment('a')}
             ${split.draw > 0 ? `<span class="presenter-split-draw" style="width: ${share(split.draw)}%"></span>` : ''}
-            ${segment('b', `${Math.round(share(split.b))}%`)}
+            ${segment('b')}
         </div>`;
 }
 

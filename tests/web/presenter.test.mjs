@@ -70,6 +70,13 @@ test('presenterStages lists the stages with matches on that day in league order'
     ];
     assert.deepEqual(plain(run(`presenterStages(${J(matches)}, 'Day 5')`)), ['Erste Liga', 'Zweite Liga']);
 });
+test('presenterStages leaves out a bracket stage whose round shares the day\'s name', () => {
+    const matches = [
+        m(1, 'Vierte Liga', '', 'Round 1', {stage_type: 'swiss'}),
+        m(2, 'Playoffs', '', 'Round 1', {stage_type: 'single_elimination'}),
+    ];
+    assert.deepEqual(plain(run(`presenterStages(${J(matches)}, 'Round 1')`)), ['Vierte Liga']);
+});
 test('presenterGroups lists a stage\'s groups on that day, numerically; [] for a stage without groups', () => {
     const matches = [
         m(1, 'Erste Liga', 'Division 10', 'Day 5'),
@@ -110,6 +117,15 @@ test('slideSections with groups [] takes the whole stage-day; an unknown stage g
     assert.equal(sections.length, 1);
     assert.deepEqual(sections[0].matches.map(x => x.id), [1, 2]);
     assert.deepEqual(plain(run(`slideSections(${J(matches)}, ${J(slide('Nope'))})`)), []);
+});
+test('slideSections leaves out bracket matches, even for a stored slide naming their stage', () => {
+    const matches = [
+        m(1, 'Vierte Liga', '', 'Round 1', {stage_type: 'swiss'}),
+        m(2, 'Playoffs', '', 'Round 1', {stage_type: 'single_elimination'}),
+    ];
+    const slide = stage => ({type: 'matches', day: 'Round 1', stage, groups: []});
+    assert.deepEqual(plain(run(`slideSections(${J(matches)}, ${J(slide('Vierte Liga'))})`)).map(s => s.matches.map(x => x.id)), [[1]]);
+    assert.deepEqual(plain(run(`slideSections(${J(matches)}, ${J(slide('Playoffs'))})`)), []);
 });
 test('presenterNames merges match and league predictors, unique, A to Z', () => {
     const names = run(`presenterNames(${J([p('bob', 1, 0), p('Alice', 1, 0), p('bob', 2, 0)])}, ${J([{name: 'Casper', group_id: 1, position: 1, team_id: 1}])})`);
@@ -156,4 +172,86 @@ test('slideLabel describes each slide type', () => {
     assert.equal(run(`slideLabel({type: 'standings', table: 'Vierte Liga'})`), 'Vierte Liga');
     assert.equal(run(`slideLabel({type: 'leaderboard', panel: 'league', stage: null, tab: 'All'})`), 'League predictions · All');
     assert.equal(run(`slideLabel({type: 'leaderboard', panel: 'matches', stage: 'Erste Liga', tab: 'Division 1'})`), 'Match predictions · Erste Liga · Division 1');
+});
+test('loadPresenterState drops slides whose fields don\'t fit their type', () => {
+    const good = [
+        {type: 'matches', day: 'Day 5', stage: 'Erste Liga', groups: ['Division 1']},
+        {type: 'matches', day: 'Day 5', stage: 'Vierte Liga', groups: []},
+        {type: 'standings', table: 'Vierte Liga'},
+        {type: 'leaderboard', panel: 'league', stage: 'Erste Liga', tab: 'Division 1'},
+        {type: 'leaderboard', panel: 'matches', stage: null, tab: 'All'},
+    ];
+    const bad = [
+        null, 'matches', [],
+        {type: 'matches', stage: 'Erste Liga', groups: []},
+        {type: 'matches', day: 5, stage: 'Erste Liga', groups: []},
+        {type: 'matches', day: 'Day 5', stage: null, groups: []},
+        {type: 'matches', day: 'Day 5', stage: 'Erste Liga'},
+        {type: 'matches', day: 'Day 5', stage: 'Erste Liga', groups: 'Division 1'},
+        {type: 'matches', day: 'Day 5', stage: 'Erste Liga', groups: ['Division 1', 2]},
+        {type: 'standings'},
+        {type: 'standings', table: ['Vierte Liga']},
+        {type: 'leaderboard', panel: 'both', stage: null, tab: 'All'},
+        {type: 'leaderboard', panel: 'league', tab: 'All'},
+        {type: 'leaderboard', panel: 'league', stage: 3, tab: 'All'},
+        {type: 'leaderboard', panel: 'league', stage: null},
+        {type: 'leaderboard', panel: 'league', stage: null, tab: null},
+    ];
+    run(`sessionStorage.setItem('ups_presenter_11', ${J(J({highlight: [], slides: [...bad, ...good]}))})`);
+    assert.deepEqual(plain(run('loadPresenterState(sessionStorage, 11)')), {highlight: [], slides: good});
+});
+test('the split bar leaves out the number of a share under 8 %, not its segment', () => {
+    const preds = [...Array(13)].map((_, i) => p(`W${i}`, 3, 1)).concat([p('L', 1, 3)]); // 1 of 14: 7 %
+    const html = run(`presenterSplitHTML(${J(preds)})`);
+    assert.match(html, />93%</);
+    assert.doesNotMatch(html, />7%</);
+    assert.match(html, /presenter-split-b" style="width: 7\.14/);
+    const even = run(`presenterSplitHTML(${J([...preds, p('L2', 1, 3)])})`); // 2 of 15: 13 %
+    assert.match(even, />13%</);
+});
+test('the editor does not open before the tournament is known', () => {
+    run('presenterState = null; state.activeTournament = null; presenterEditor.open()');
+    assert.equal(run('presenterState'), null);
+    assert.equal(run(`sessionStorage.getItem('ups_presenter_null')`), null);
+});
+
+// A stub api() answering the matches and the predictions POST, recording every request.
+function stubApi(matches) {
+    run(`var presenterTestCalls = []; dataCache.clear(); presenter.keyFetched.clear();
+        api = async (url, {body} = {}) => {
+            presenterTestCalls.push(url);
+            return url.startsWith('/api/matches/') ? ${J(matches)} : body.map(id => ({id, name: 'Alice', score_a: 1, score_b: 0}));
+        }`);
+    return () => run('presenterTestCalls.splice(0)');
+}
+test('slideData reloads a shared key on arrival only once that key is 30 s old; the timer forces', async () => {
+    const matches = [m(1, 'Erste Liga', 'Division 1', 'Day 5'), m(2, 'Erste Liga', 'Division 2', 'Day 5')];
+    const calls = stubApi(matches);
+    const slide = group => ({type: 'matches', day: 'Day 5', stage: 'Erste Liga', groups: [group]});
+    const arrive = (group, force = false) => run(`slideData(${J(slide(group))}, 1, ${force})`);
+    // Cached by a view before the presentation: reloaded on the first arrival.
+    await run(`cachedLoad('matches:1', async () => ${J(matches)})`);
+    await arrive('Division 1');
+    assert.deepEqual(plain(calls()), ['/api/matches/1', '/api/predictions']);
+    // Another slide reading the same matches: only its own predictions load.
+    const data = await arrive('Division 2');
+    assert.deepEqual(plain(calls()), ['/api/predictions']);
+    assert.deepEqual(plain([...data.predictions.keys()]), [2]);
+    await arrive('Division 1');
+    assert.deepEqual(plain(calls()), []);
+    // The matches 30 s old: reloaded, the slide's predictions still fresh.
+    run(`presenter.keyFetched.set('matches:1', Date.now() - PRESENTER_MIN_RELOAD_MS)`);
+    await arrive('Division 2');
+    assert.deepEqual(plain(calls()), ['/api/matches/1']);
+    // The minute reload drops every key the slide reads.
+    await arrive('Division 2', true);
+    assert.deepEqual(plain(calls()), ['/api/matches/1', '/api/predictions']);
+});
+test('slideData: standings and leaderboard slides share the standings keys\' freshness', async () => {
+    const calls = stubApi([]);
+    run(`api = (inner => async (url, opts) => url.startsWith('/api/standings') ? (presenterTestCalls.push(url), []) : inner(url, opts))(api)`);
+    await run(`slideData({type: 'standings', table: 'Vierte Liga'}, 1, false)`);
+    assert.deepEqual(plain(calls()).sort(), ['/api/standings/1', '/api/standings/predictions/1']);
+    await run(`slideData({type: 'leaderboard', panel: 'league', stage: null, tab: 'All'}, 1, false)`);
+    assert.deepEqual(plain(calls()), ['/api/matches/1']);
 });

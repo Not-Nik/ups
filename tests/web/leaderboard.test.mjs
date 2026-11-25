@@ -48,6 +48,12 @@ test('a league tab ranks with the weights of the whole tournament and links pred
     const picks = J([sPick(1, 10, 1), sPick(2, 20, 1)]);
     const r = run(`(t => [t.rank().rows.map(x => x.name), t.rank().tables instanceof Map])(leagueLeaderboardCategories(${R}, ${picks})[0].tabs[0])`);
     assert.deepEqual(plain(r), [['Alice'], true]);
+    // Division 1 is half of its stage: its tab tops out at half the stage's points, not all of them.
+    const division = J(rows.filter(r => r.group_id === 1));
+    const points = expr => run(`${expr}[0].points`);
+    const tab = points(`leagueLeaderboardCategories(${R}, ${picks})[1].tabs.find(t => t.label === 'Division 1').rank().rows`);
+    assert.equal(tab, points(`rankLeaguePredictions(${division}, ${picks}, groupWeights(${R}))`));
+    assert.equal(tab * 2, points(`rankLeaguePredictions(${division}, ${picks})`));
 });
 test('findLeaderboardTab resolves the panel-wide All, a stage tab, and null for unknown', () => {
     const find = (s, t) => run(`findLeaderboardTab(matchLeaderboardCategories(${M}, ${P}), ${J(s)}, ${J(t)})?.label ?? null`);

@@ -32,8 +32,10 @@ Vanilla HTML/CSS/JS, **no build step**. Files are served as-is.
 - `roster.js` — the searchable Teams and Players views
 - `leaderboard.js` — the Leaderboard view (ranked from matches + predictions on the client)
 - `presenter.js` — presenter mode, a full-screen slide show for a stream: the DOM-free slide model (tested in
-  `../tests/web/`) and `presenterState`, the slide list and highlighted names; `presenter-editor.js` — its editor
-  dialog (`presenterEditor`). Both load after leaderboard.js and share its globals
+  `../tests/web/`), `presenterState` (the slide list and highlighted names), and the presentation layer itself
+  (`startPresentation` / `showSlide`, the slide loads and the keys) with the slide renderers for matches, standings
+  and leaderboard slides; `presenter-editor.js` — its editor dialog (`presenterEditor`). Both load after
+  leaderboard.js and share its globals
 - `overlay.html` / `overlay.js` and `control.html` / `control.js` — the stream pair: a transparent OBS browser source
   (two team banners with logo, name, score and hero-ban badge, tinted from the logo's average colour, plus a
   full-screen "big" scene, a map-timeline scene and one lineup scene per team — big logo and name on the team's banner
@@ -63,7 +65,16 @@ Vanilla HTML/CSS/JS, **no build step**. Files are served as-is.
   masks by `.role-icon`); only the `heroes.json` / `maps.json` / `roles.json` manifests are committed,
   `../fetch-assets.py` (OverFast API) downloads the gitignored images
 - The document root is exactly `web/` (`warp::fs::dir("web")` in `../src/main.rs`): `../docs/superpowers/` (design
-  specs and plans, git-ignored) and `../fetch-assets.py` sit one directory up and are never served
+  specs and plans, git-ignored), `../tests/web/` and `../fetch-assets.py` sit one directory up and are never served
+
+## Tests
+
+`node --test tests/web/` from the repo root (Node's built-in runner, no packages). `tests/web/harness.mjs` loads
+tournament.html's scripts, in page order, into one `node:vm` context with a stubbed DOM (every element one inert proxy,
+in-memory `localStorage` / `sessionStorage`), and `loadPage()` returns `run(expr)`, which evaluates an expression in
+that context: the only way to reach top-level `const`s and `let`s. So the tests cover the DOM-free code (the
+presenter's model, the standings and leaderboard extractions); a test can replace a global function such as `api`
+there to count requests. A new page script belongs in the harness's list too.
 
 ## API surface
 
@@ -125,7 +136,8 @@ writes map a bodiless 404 to "This account is not an admin."
   lineups do hold names: the toornament or typed names of the players shown on stream.)
 - `sessionStorage` holds one thing: the presenter's slide list and highlighted names, per tournament under
   `ups_presenter_<id>` (`loadPresenterState` / `savePresenterState`), so a reload of the tab keeps them and closing
-  it drops them. Never in localStorage, never in the URL.
+  it drops them; a stored slide without its type's fields (`presenterSlideValid`) is dropped on load. Never in
+  localStorage, never in the URL.
 
 ## Location state
 
@@ -180,7 +192,8 @@ loads once, the first time it opens, through its entry in `VIEW_LOADERS` (app.js
 Presenter button, the stream-overlay dialog (links to overlay.html and control.html), "expand all" (one batched
 `POST /api/predictions` for the panels it opens) and "Save as image".
 
-The Presenter button opens `#presenter-modal` (`presenterEditor` in presenter-editor.js), where a streamer builds a
+The Presenter button opens `#presenter-modal` (`presenterEditor` in presenter-editor.js; nothing before the
+tournament id is known, as the list is stored under it), where a streamer builds a
 slide show: highlighted users as removable chips, added through a search over everyone with a match or league
 prediction (`filterNames`; Enter takes the first, the arrows walk the list, Escape closes only the list), and the
 slides in order with move up / down, Edit and remove. "+ Add slide" opens an inline form in its place (Matches: a day,
@@ -198,21 +211,26 @@ inside the stage (no scrollbar). Keys (on `#presenter`, `stepSlide`): → / Page
 Home / End first / last, nothing past either end; ↑ / ↓ scroll by a tenth of the stage, as does the wheel; Escape, or
 the browser leaving full screen (`fullscreenchange`, the only signal when the browser swallows Escape), stops and
 reopens the editor with the list intact. `#presenter-counter` shows "2 / 5" for 1.2 s after each change. A slide's data
-comes from `slideData` through the shared loaders and is rebuilt by `renderSlide` off-screen: on arrival it is
-reloaded (its cache keys invalidated) unless fetched less than 30 s ago (`isStale`), and every 60 s while it stays up;
+comes from `slideData` through the shared loaders and is rebuilt by `renderSlide` off-screen: on arrival each cache
+key it reads is invalidated unless this presentation reloaded that key less than 30 s ago, for whichever slide
+(`presenterRefreshKeys`, `presenter.keyFetched`, `isStale`), so walking through slides sharing `matches:<id>` asks
+for it once; every 60 s while it stays up all its keys are;
 a reload keeps the previous render and the scroll, "Loading…" or "Failed to load this slide." only show on a slide
 with nothing rendered yet, and a load overtaken by a later one (`presenter.token`) is dropped. A matches slide: the
 stage and day as title, then per section its `.section-header` and a four-column grid of the match cards (logos,
 names, the final score coloured as on the main card, no inputs or links), each with the crowd's split bar
-(`crowdSplit`: A / draws / B, the larger of A and B in `--accent`; "No predictions yet." without any), the three most
+(`crowdSplit`: A / draws / B, the larger of A and B in `--accent`, no number on a share under 8 %; "No predictions
+yet." without any), the three most
 picked scores (`mostPicked`) and a row per highlighted user (`highlightPicks`: a dash without a pick, green/red once
 the match is finished). Predictions come through the panels' per-match `predictions:<id>` cache, one batched POST for
-the misses. A slide whose day, league or groups are gone says so.
+the misses. A slide whose day, league or groups are gone says so; a bracket stage is never offered nor shown (`presenterIsLeagueMatch`),
+even where its round shares a league day's name.
 A standings slide is one group's `standingsTable` in position order (title `slideLabel`) with the C column from
 `crowdAverages` where the group has picks; no dropdown, "Your top N" box or sort clicks. A leaderboard slide is the
 full table of one panel's tab (`leaderboardTable` with the tab's columns, from `leaderboardData`), the stage
 scrolling it; names are plain text, no "You", and highlighted users' rows carry `.presenter-highlight` (the accent
-tint). Inside `#presenter` links and sort buttons ignore the pointer, sort arrows and the exact-score bubble are
+tint). Both tables use the stage's own px type scale (20px cells, `.presenter-stage .data-table`), so ten standings
+rows fit under the title. Inside `#presenter` links and sort buttons ignore the pointer, sort arrows and the exact-score bubble are
 not drawn. A leaderboard tab with no rows shows its `empty` line.
 
 A stage of a bracket format (`BRACKET_STAGE_TYPES`) is drawn as a bracket instead of a day grid (bracket.js), inside the

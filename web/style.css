@@ -1632,8 +1632,8 @@ body.presenting #incident-toast {
 }
 
 /* The crowd's split: team A, draws, team B, sized by share (inline widths). The larger of
-   A and B is in the accent colour. A share's number sits at its own end of the bar and
-   runs over the next segment where its own is too narrow to hold it. */
+   A and B is in the accent colour. A share's number sits at its own end of the bar; a share
+   under 8 % has none (presenter.js), as it would run over the next segment. */
 .presenter-split {
     display: flex;
     height: 30px;
@@ -1734,6 +1734,70 @@ body.presenting #incident-toast {
 /* The stage is the one scroller. */
 #presenter .leaderboard-scroll {
     overflow: visible;
+}
+
+/* Standings and leaderboard tables in the stage's type scale, in place of the site's rem
+   sizes: 20px cells under 16px headers, so ten standings rows and the title fit the stage. */
+.presenter-stage .slide-standings .card,
+.presenter-stage .slide-leaderboard .card {
+    --bs-card-spacer-y: 14px;
+    --bs-card-spacer-x: 18px;
+    --bs-card-border-radius: 8px;
+    --bs-card-inner-border-radius: 7px;
+}
+
+.presenter-stage .data-table {
+    font-size: 20px;
+}
+
+.presenter-stage .data-table th {
+    font-size: 16px;
+}
+
+.presenter-stage .data-table th,
+.presenter-stage .data-table td {
+    padding: 8px 10px;
+}
+
+.presenter-stage .data-table .team-logo {
+    width: 28px;
+    height: 28px;
+}
+
+.presenter-stage .standings-team .gap-2 {
+    gap: 10px !important;
+}
+
+.presenter-stage .standings-rank {
+    width: 60px;
+}
+
+.presenter-stage .standings-num {
+    width: 76px;
+}
+
+.presenter-stage .standings-num.standings-wide {
+    width: 100px;
+}
+
+.presenter-stage .standings-head {
+    margin-bottom: 8px !important;
+}
+
+.presenter-stage .standings-head .section-title {
+    font-size: 16px;
+}
+
+.presenter-stage .leaderboard-table {
+    min-width: 0;
+}
+
+.presenter-stage .leaderboard-table th:first-child {
+    width: 84px;
+}
+
+.presenter-stage .leaderboard-table th:nth-child(n+3) {
+    width: 136px;
 }
 
 .presenter-picks {

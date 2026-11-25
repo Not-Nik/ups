@@ -52,7 +52,9 @@ const presenterEditor = {
     // each type's choices, so switching types keeps them. Null while the form is closed.
     draft: null,
 
+    // Not before the tournament is known: its slides are stored under its id.
     open() {
+        if (state.activeTournament == null) return;
         presenterState ??= loadPresenterState(sessionStorage, state.activeTournament);
         const modal = $('presenter-modal');
         this.data = null;

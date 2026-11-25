@@ -319,9 +319,9 @@ function matchLeaderboardCategories(matches, predictions) {
 const matchLeaderboard = (matches, predictions) =>
     leaderboardTabs(leaderboardBuild(matchLeaderboardCategories(matches, predictions)));
 
-// What both panels rank, from the loads the other views already ran, so opening the
-// Leaderboard (or a presenter slide) never asks the server for them again. `matches`
-// holds the finished ones only.
+// What both panels rank: the matches, standings and league picks from the loads the other
+// views share (cached, so asked for once), and the finished matches' predictions from a
+// POST that is not cached and runs on every call. `matches` holds the finished ones only.
 async function leaderboardData(id) {
     const [allMatches, standingRows, standingPicks] = await Promise.all([
         loadMatches(id),
