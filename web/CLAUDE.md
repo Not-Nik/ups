@@ -210,8 +210,9 @@ covering the window. Its `#presenter-frame` holds `#presenter-stage` and the cou
 whole window, no bars: `presenterFit` zooms it so a 1600×900 box of its px fits, then sizes it to the window in those
 px, so a 16:9 window shows exactly that box and any other shape gets more room; every size on it is in px (or rem,
 which the zoom scales alike), so a slide looks the same at any 16:9 size. A fifteen-match day (three lines of five
-cards) with three highlighted users fits a 16:9 window without scrolling; a taller slide scrolls
-inside the stage (no scrollbar), and a shorter one sits in its vertical middle (the stage is a flex column, its slide
+cards) with three highlighted users fits a 16:9 window without scrolling; a taller slide scrolls under its title,
+which stays at the top (`position: sticky`, an opaque band carrying the stage's top padding), inside the stage (no
+scrollbar), and a shorter one sits in its vertical middle (the stage is a flex column, its slide
 auto-margined). Keys (on `#presenter`, `stepSlide`): → / PageDown / Space next, ← / PageUp previous,
 Home / End first / last, nothing past either end; ↑ / ↓ scroll by a tenth of the stage, as does the wheel; Escape, or
 the browser leaving full screen (`fullscreenchange`, the only signal when the browser swallows Escape), stops and

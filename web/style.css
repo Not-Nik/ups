@@ -1559,7 +1559,8 @@ body.presenting #incident-toast {
     width: 100%;
     height: 100%;
     box-sizing: border-box;
-    padding: 24px 40px;
+    /* No top padding: the slide title carries it, so it keeps it while stuck (below). */
+    padding: 0 40px 24px;
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -1606,9 +1607,16 @@ body.presenting #incident-toast {
     transition: none;
 }
 
-/* Bootstrap sizes its headings in vw below 1200px; the stage must not follow the window. */
+/* Bootstrap sizes its headings in vw below 1200px; the stage must not follow the window.
+   A slide that scrolls keeps its title at the top, the rest passing under it, so its band
+   is padded and opaque instead of margined. */
 .presenter-stage .slide-title {
-    margin: 0 0 12px;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    margin: 0;
+    padding: 24px 0 12px;
+    background: var(--bs-body-bg);
     font-size: 34px;
     font-weight: 700;
     line-height: 1.2;
