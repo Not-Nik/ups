@@ -32,6 +32,36 @@ const activeStandingsPredictor = () => standings.predictor;
 const stageOfTable = param => standings.stages.find(s => s.tables.some(t => t.param === param));
 const tableOf = param => stageOfTable(param)?.tables.find(t => t.param === param);
 
+// The table `param` names among `stages` (as standingsStages returns them), or null.
+function findStandingsTable(stages, param) {
+    for (const stage of stages) {
+        const table = stage.tables.find(t => t.param === param);
+        if (table) return table;
+    }
+    return null;
+}
+
+// The rows grouped into stages and their tables, in order: [{name, tables: [{param,
+// label, rows}]}], `param` the table's ?table= value. Nothing predicted is added here.
+function standingsStages(rows) {
+    return [...groupBy(rows, r => r.stage_number).values()].map(stageRows => {
+        const groups = [...groupBy(stageRows.map(([r]) => r), r => r.group_number).values()]
+            .map(groupRows => groupRows.map(([r]) => r));
+        const name = groups[0][0].stage_name;
+        return {
+            name,
+            tables: groups.map(groupRows => {
+                const {group_name} = groupRows[0];
+                return {
+                    param: standingsParam(name, group_name, groups.length === 1),
+                    label: group_name || name,
+                    rows: groupRows,
+                };
+            }),
+        };
+    });
+}
+
 // `record` works as in activateTab. The predictor stays chosen from table to table; one
 // they didn't predict shows the community's order until a table they did comes up.
 function activateStandingsTable(param, record = 'push') {
@@ -286,28 +316,22 @@ async function renderStandings(id) {
         }
         const picksByGroup = groupBy(crowd, p => p.group_id);
         root.replaceChildren();
-        standings.stages = [...groupBy(rows, r => r.stage_number).values()].map(stageRows => {
-            const groups = [...groupBy(stageRows.map(([r]) => r), r => r.group_number).values()]
-                .map(groupRows => groupRows.map(([r]) => r));
-            const name = groups[0][0].stage_name;
-            return {
-                name,
-                tables: groups.map(groupRows => {
-                    const {group_name, group_id} = groupRows[0];
-                    const param = standingsParam(name, group_name, groups.length === 1);
-                    const predicted = (picksByGroup.get(group_id) ?? []).map(([p]) => p);
-                    const table = {
-                        param, label: group_name || name, rows: groupRows,
-                        crowd: crowdAverages(groupRows, predicted),
-                        places: predictorPlaces(groupRows, predicted),
-                        prediction: standingsPrediction(groupRows, picks.get(group_id) ?? []),
-                        card: null, shown: undefined,
-                    };
-                    showPredictor(table, null);
-                    return table;
-                }),
-            };
-        });
+        standings.stages = standingsStages(rows).map(stage => ({
+            ...stage,
+            tables: stage.tables.map(({param, label, rows: groupRows}) => {
+                const {group_id} = groupRows[0];
+                const predicted = (picksByGroup.get(group_id) ?? []).map(([p]) => p);
+                const table = {
+                    param, label, rows: groupRows,
+                    crowd: crowdAverages(groupRows, predicted),
+                    places: predictorPlaces(groupRows, predicted),
+                    prediction: standingsPrediction(groupRows, picks.get(group_id) ?? []),
+                    card: null, shown: undefined,
+                };
+                showPredictor(table, null);
+                return table;
+            }),
+        }));
         renderStandingsTabs();
         activateWantedStandingsTable('replace');
     } catch {
@@ -596,8 +620,9 @@ function standingsColumns(rows) {
 }
 
 // `place` is the C column (crowdColumn or predictorColumn), null for none. Every table
-// sorts by the one shared `standings.sort`; returns {card, resort}.
-function standingsTable(rows, place) {
+// sorts by the one shared `standings.sort`, or by `sort` ({key, asc}, updated by clicks)
+// where given; returns {card, resort}.
+function standingsTable(rows, place, {sort = standings.sort} = {}) {
     const first = rows[0];
     const {card, trs, resort} = sortableTable(rows, [
         {key: 'position', head: '#', title: 'Rank', cls: 'standings-rank', asc: true, cell: r => r.rank},
@@ -611,7 +636,7 @@ function standingsTable(rows, place) {
             </span>`,
         },
         ...standingsColumns(rows),
-    ], {sort: standings.sort});
+    ], {sort});
     card.classList.add('standings-card');
     // The title line also holds the predictor dropdown, on whichever table is open.
     card.querySelector('.card-body').insertAdjacentHTML('afterbegin', `<div class="standings-head mb-2">
