@@ -190,6 +190,25 @@ the presentation at the first slide. The form's choices come from `loadMatches`,
 `leaderboardData` and the names from one `POST /api/predictions` over every match plus `loadStandingPredictions`,
 loaded on every open; only the matches are required, a failed optional load leaves its type with nothing to offer.
 
+Presenting (`startPresentation` / `stopPresentation` / `showSlide`, presenter.js) shows `#presenter`, a layer over
+everything (toasts included; `body.presenting` hides them), and asks for full screen on it; a refusal leaves the layer
+covering the window. Its `#presenter-stage` is a fixed 1280×720 box scaled to the window with CSS `zoom` and
+letterboxed on black, every size on it in px, so a slide looks the same at any window size; a taller slide scrolls
+inside the stage (no scrollbar). Keys (on `#presenter`, `stepSlide`): → / PageDown / Space next, ← / PageUp previous,
+Home / End first / last, nothing past either end; ↑ / ↓ scroll by a tenth of the stage, as does the wheel; Escape, or
+the browser leaving full screen (`fullscreenchange`, the only signal when the browser swallows Escape), stops and
+reopens the editor with the list intact. `#presenter-counter` shows "2 / 5" for 1.2 s after each change. A slide's data
+comes from `slideData` through the shared loaders and is rebuilt by `renderSlide` off-screen: on arrival it is
+reloaded (its cache keys invalidated) unless fetched less than 30 s ago (`isStale`), and every 60 s while it stays up;
+a reload keeps the previous render and the scroll, "Loading…" or "Failed to load this slide." only show on a slide
+with nothing rendered yet, and a load overtaken by a later one (`presenter.token`) is dropped. A matches slide: the
+stage and day as title, then per section its `.section-header` and a four-column grid of the match cards (logos,
+names, the final score coloured as on the main card, no inputs or links), each with the crowd's split bar
+(`crowdSplit`: A / draws / B, the larger of A and B in `--accent`; "No predictions yet." without any), the three most
+picked scores (`mostPicked`) and a row per highlighted user (`highlightPicks`: a dash without a pick, green/red once
+the match is finished). Predictions come through the panels' per-match `predictions:<id>` cache, one batched POST for
+the misses. A slide whose day, league or groups are gone says so.
+
 A stage of a bracket format (`BRACKET_STAGE_TYPES`) is drawn as a bracket instead of a day grid (bracket.js), inside the
 matches view — there is no sixth tab. Its matches never enter the section grid, and its nodes come from
 `/api/brackets/:id` plus one `/api/bracket` per pair, so an all-TBD bracket still gets a tab. `mergeConnected` unions a

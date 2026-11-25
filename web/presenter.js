@@ -165,3 +165,273 @@ function storePresenterState() {
         // Nothing to tell the user: the list stays usable in this page.
     }
 }
+
+// ============== Presentation ==============
+// The #presenter layer: one slide at a time on a fixed 16:9 stage, scaled to the window,
+// driven by the keyboard. A slide's data comes from the loaders the views share and is
+// refreshed on arrival (unless fetched in the last 30 s) and every minute it stays up.
+const PRESENTER_STAGE_WIDTH = 1280;
+const PRESENTER_STAGE_HEIGHT = 720;
+const PRESENTER_COUNTER_MS = 1200;
+
+const presenter = {
+    index: 0,
+    token: 0,             // bumped by every load and by leaving; a load renders only if still current
+    fetchedAt: new Map(), // slide index -> when its data last loaded
+    rendered: new Map(),  // slide index -> its last render, put back up while a reload runs
+    timer: null,          // the minute reload of the slide on screen
+    counterTimer: null,
+};
+
+const presenting = () => !$('presenter').classList.contains('d-none');
+
+// The same layout at every window size: the stage is scaled as a whole, letterboxed.
+function presenterFit() {
+    const zoom = Math.min(innerWidth / PRESENTER_STAGE_WIDTH, innerHeight / PRESENTER_STAGE_HEIGHT);
+    $('presenter-stage').style.zoom = zoom;
+    $('presenter-counter').style.zoom = zoom;
+}
+
+// Starts at slide `index`; does nothing without slides. Full screen is asked for, and the
+// layer covers the window just the same when it is refused.
+function startPresentation(index = 0) {
+    const count = presenterState?.slides.length ?? 0;
+    if (!count) return;
+    const layer = $('presenter');
+    presenter.fetchedAt.clear();
+    presenter.rendered.clear();
+    show(layer);
+    document.body.classList.add('presenting');
+    presenterFit();
+    // Full screen granted only after an early Escape has already left is given back.
+    layer.requestFullscreen?.()?.then(() => {
+        if (!presenting()) document.exitFullscreen().catch(() => {});
+    }, () => {});
+    layer.focus();
+    showSlide(Math.max(0, Math.min(count - 1, index)));
+}
+
+// Back to the editor, the list intact. Safe to call twice: leaving full screen fires
+// fullscreenchange after Escape has already left.
+function stopPresentation() {
+    if (!presenting()) return;
+    clearInterval(presenter.timer);
+    clearTimeout(presenter.counterTimer);
+    presenter.timer = presenter.counterTimer = null;
+    presenter.token++;
+    presenter.rendered.clear();
+    hide($('presenter'));
+    $('presenter-stage').replaceChildren();
+    $('presenter-counter').classList.remove('shown');
+    document.body.classList.remove('presenting');
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    presenterEditor.open();
+}
+
+// Puts slide `index` up: its last render if it has one, else "Loading…", scrolled to the
+// top, then loads it. The minute reload starts over with every slide.
+function showSlide(index) {
+    const count = presenterState.slides.length;
+    if (!count) return;
+    presenter.index = index;
+    const stage = $('presenter-stage');
+    stage.replaceChildren(presenter.rendered.get(index) ?? statusLine({text: 'Loading…'}));
+    stage.scrollTop = 0;
+
+    const counter = $('presenter-counter');
+    counter.textContent = `${index + 1} / ${count}`;
+    counter.classList.add('shown');
+    clearTimeout(presenter.counterTimer);
+    presenter.counterTimer = setTimeout(() => counter.classList.remove('shown'), PRESENTER_COUNTER_MS);
+
+    clearInterval(presenter.timer);
+    presenter.timer = setInterval(() => presenterLoad(presenter.index, true), PRESENTER_REFRESH_MS);
+    presenterLoad(index, isStale(presenter.fetchedAt.get(index), Date.now()));
+}
+
+// Loads slide `index` (from the server when `fresh`, else from the cache where it can)
+// and swaps the render in, keeping the scroll. A failure keeps what is on screen.
+async function presenterLoad(index, fresh) {
+    const token = ++presenter.token;
+    const slide = presenterState.slides[index];
+    const stage = $('presenter-stage');
+    let el;
+    try {
+        const data = await slideData(slide, state.activeTournament, fresh);
+        presenter.fetchedAt.set(index, Date.now());
+        if (token !== presenter.token) return;
+        el = renderSlide(slide, data);
+    } catch (err) {
+        if (token !== presenter.token) return;
+        console.error(err);
+        if (!presenter.rendered.has(index)) renderStatus(stage, {cls: 'text-danger', text: 'Failed to load this slide.'});
+        return;
+    }
+    presenter.rendered.set(index, el);
+    const top = stage.scrollTop;
+    stage.replaceChildren(el);
+    stage.scrollTop = top;
+}
+
+// The predictions of the matches with these ids, per match id, through the per-match cache
+// the match cards' panels read (one batched POST for all the misses, as in app.js's
+// openAllPredictions). `fresh` drops the cached ones first.
+async function presenterPredictions(ids, fresh) {
+    if (fresh) ids.forEach(id => invalidateLoad(`predictions:${id}`));
+    let batch;
+    const loadBatch = () => batch ??= api('/api/predictions', {method: 'POST', body: ids});
+    const lists = await Promise.all(ids.map(id => cachedLoad(`predictions:${id}`,
+        () => loadBatch().then(all => all.filter(p => p.id === id)))));
+    return new Map(ids.map((id, i) => [id, lists[i]]));
+}
+
+// What a slide shows, for renderSlide. `fresh` drops its cached loads first.
+async function slideData(slide, tournamentId, fresh) {
+    switch (slide.type) {
+        case 'matches': {
+            if (fresh) invalidateLoad(`matches:${tournamentId}`);
+            const sections = slideSections(await loadMatches(tournamentId), slide);
+            const ids = sections.flatMap(section => section.matches.map(m => m.id));
+            return {sections, predictions: ids.length ? await presenterPredictions(ids, fresh) : new Map()};
+        }
+        default:
+            return null;
+    }
+}
+
+const presenterGoneLine = () => statusLine({text: 'This slide no longer matches anything in the tournament.'});
+
+// A slide as an element, built off-screen.
+function renderSlide(slide, data) {
+    switch (slide.type) {
+        case 'matches':
+            return data.sections.length ? presenterMatchesSlide(slide, data) : presenterGoneLine();
+        default:
+            return presenterGoneLine();
+    }
+}
+
+// ============== Match slides ==============
+// The stage and the day, then per section the matches view's header and its card grid.
+function presenterMatchesSlide(slide, {sections, predictions}) {
+    const root = makeEl('div', {className: 'slide-matches'});
+    root.insertAdjacentHTML('beforeend', `
+        <h1 class="slide-title">${escapeHtml(slideLabel({...slide, groups: []}))}</h1>
+        ${sections.map(({key, matches}) => `
+            ${sectionTitle(key) ? `<div class="section-header">
+                <span class="section-title">${escapeHtml(sectionTitle(key))}</span>
+            </div>` : ''}
+            <div class="matches-grid">
+                ${matches.map(m => presenterMatchCard(m, predictions.get(m.id) ?? [])).join('')}
+            </div>`).join('')}`);
+    return root;
+}
+
+// The match card's team row without its input and team link.
+const presenterTeamRowHTML = ({name, logo, score, other, color, side}) => `
+    <div class="team-row${side === 1 ? ' mt-1' : ''}">
+        ${logo ? `<img src="${escapeAttr(proxied(logo))}" class="team-logo" alt="">` : ''}
+        <span class="team-name fw-semibold small ${color}">${escapeHtml(name)}</span>
+        ${score != null ? `<span class="actual-score small ${color || 'text-secondary'}">${escapeHtml(scoreText(score, other))}</span>` : ''}
+    </div>`;
+
+// Who the crowd backs: team A, draws (only where there are any) and team B, the larger of
+// A and B in the accent colour.
+function presenterSplitHTML(predictions) {
+    const split = crowdSplit(predictions);
+    if (!split) return '<p class="presenter-split-none text-secondary">No predictions yet.</p>';
+    const share = n => 100 * n / split.total;
+    const lead = side => split[side] > split[OTHER_SIDE[side]] ? ' presenter-split-lead' : '';
+    const segment = (side, label) =>
+        `<span class="presenter-split-${side}${lead(side)}" style="width: ${share(split[side])}%"><span>${label}</span></span>`;
+    return `
+        <div class="presenter-split">
+            ${segment('a', `${Math.round(share(split.a))}%`)}
+            ${split.draw > 0 ? `<span class="presenter-split-draw" style="width: ${share(split.draw)}%"></span>` : ''}
+            ${segment('b', `${Math.round(share(split.b))}%`)}
+        </div>`;
+}
+
+function presenterTopHTML(predictions) {
+    const top = mostPicked(predictions);
+    if (!top.length) return '';
+    return `
+        <div class="presenter-top">
+            <span class="presenter-label">Most picked</span>
+            <span>${top.map(({text, count}) => escapeHtml(`${text} (${count})`)).join(' &middot; ')}</span>
+        </div>`;
+}
+
+function presenterPicksHTML(predictions, match) {
+    const rows = highlightPicks(predictions, presenterState.highlight, match);
+    if (!rows.length) return '';
+    return `
+        <div class="presenter-picks">
+            ${rows.map(({name, text, cls}) => `
+                <div class="presenter-pick">
+                    <span class="presenter-pick-name">${escapeHtml(name)}</span>
+                    <span class="presenter-pick-text ${text === null ? 'text-secondary' : cls}">${escapeHtml(text ?? '–')}</span>
+                </div>`).join('')}
+        </div>`;
+}
+
+// A match card as the matches view draws it, minus its controls, plus the crowd's split,
+// the most picked scores and the highlighted users' picks. `predictions` are this match's.
+function presenterMatchCard(match, predictions) {
+    const hasFinal = match.score_a != null && match.score_b != null;
+    const rows = SIDES.map((k, side) => presenterTeamRowHTML({
+        name: match[`team_${k}`],
+        logo: match[`logo_${k}`],
+        score: match[`score_${k}`],
+        other: match[`score_${OTHER_SIDE[k]}`],
+        color: hasFinal ? winnerColor(match[`score_${k}`], match[`score_${OTHER_SIDE[k]}`]) : '',
+        side,
+    }));
+    return `
+        <div class="card presenter-card">
+            <div class="card-body">
+                <div class="score-box">${rows.join('')}</div>
+                ${presenterSplitHTML(predictions)}
+                ${presenterTopHTML(predictions)}
+                ${presenterPicksHTML(predictions, match)}
+            </div>
+        </div>`;
+}
+
+// ============== Keys ==============
+// The slide keys of PRESENTER_KEYS, Up and Down scroll, Escape leaves. Tab is held so the
+// focus can't wander onto the page underneath.
+function presenterKeydown(e) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const stage = $('presenter-stage');
+    const target = stepSlide(presenter.index, e.key, presenterState.slides.length);
+    if (target !== null) {
+        if (target !== presenter.index) showSlide(target);
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        const top = (e.key === 'ArrowUp' ? -0.1 : 0.1) * stage.clientHeight;
+        stage.scrollBy({top, behavior: reducedMotion() ? 'auto' : 'smooth'});
+    } else if (e.key === 'Escape') {
+        stopPresentation();
+    } else if (e.key !== 'Tab') {
+        return;
+    }
+    e.preventDefault();
+}
+
+function bindPresenter() {
+    const layer = $('presenter');
+    const stage = $('presenter-stage');
+    layer.addEventListener('keydown', presenterKeydown);
+    // The wheel over the letterbox bars scrolls the slide too.
+    layer.addEventListener('wheel', e => {
+        if (!stage.contains(e.target)) stage.scrollBy(0, e.deltaY);
+    }, {passive: true});
+    document.addEventListener('fullscreenchange', () => {
+        if (!document.fullscreenElement) stopPresentation();
+    });
+    window.addEventListener('resize', () => {
+        if (presenting()) presenterFit();
+    });
+}
+
+document.addEventListener('DOMContentLoaded', bindPresenter);

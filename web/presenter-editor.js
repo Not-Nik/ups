@@ -361,7 +361,7 @@ const presenterEditor = {
     start() {
         if (!presenterState.slides.length) return;
         this.close();
-        if (typeof startPresentation === 'function') startPresentation(0);
+        startPresentation(0);
     },
 };
 

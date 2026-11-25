@@ -1504,6 +1504,223 @@ th[aria-sort="descending"] .sort-btn::after {
     border-bottom: 1px solid var(--bs-border-color);
 }
 
+/* The presentation: a layer over everything, toasts included, holding the 16:9 stage that
+   presenter.js scales to the window (CSS zoom) and letterboxes on black. Every size on the
+   stage is in px, so a slide shows the same at any window size. */
+.presenter {
+    position: fixed;
+    inset: 0;
+    z-index: 2100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: #000;
+}
+
+.presenter:focus {
+    outline: none;
+}
+
+body.presenting {
+    overflow: hidden;
+}
+
+body.presenting #toast,
+body.presenting #incident-toast {
+    display: none !important;
+}
+
+/* Scrolls with the keys and the wheel; no scrollbar on stream. */
+.presenter-stage {
+    flex: none;
+    width: 1280px;
+    height: 720px;
+    padding: 28px 40px 40px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    background: var(--bs-body-bg);
+    color: var(--bs-body-color);
+    font-size: 20px;
+    line-height: 1.4;
+}
+
+.presenter-stage::-webkit-scrollbar {
+    display: none;
+}
+
+/* "2 / 5" after each slide change, fading out (presenter.js drops .shown). */
+.presenter-counter {
+    position: absolute;
+    right: 24px;
+    bottom: 16px;
+    padding: 4px 14px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, .65);
+    color: #fff;
+    font-size: 18px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .4s ease;
+}
+
+.presenter-counter.shown {
+    opacity: 1;
+    transition: none;
+}
+
+/* Bootstrap sizes its headings in vw below 1200px; the stage must not follow the window. */
+.presenter-stage .slide-title {
+    margin: 0 0 12px;
+    font-size: 34px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.presenter-stage .section-header {
+    margin: 22px 0 10px;
+    padding-top: 0;
+}
+
+.presenter-stage .slide-title + .section-header {
+    margin-top: 4px;
+}
+
+.presenter-stage .section-title {
+    font-size: 15px;
+}
+
+.presenter-stage .matches-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.presenter-stage .presenter-card > .card-body {
+    padding: 14px 16px 16px;
+}
+
+.presenter-stage .team-row {
+    gap: 10px;
+    min-height: 40px;
+}
+
+.presenter-stage .team-logo {
+    width: 32px;
+    height: 32px;
+}
+
+.presenter-stage .team-name {
+    font-size: 20px;
+}
+
+.presenter-stage .actual-score {
+    min-width: 24px;
+    font-size: 22px;
+    font-weight: 700;
+}
+
+/* The crowd's split: team A, draws, team B, sized by share (inline widths). The larger of
+   A and B is in the accent colour. A share's number sits at its own end of the bar and
+   runs over the next segment where its own is too narrow to hold it. */
+.presenter-split {
+    display: flex;
+    height: 30px;
+    margin-top: 12px;
+    border-radius: 6px;
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.presenter-split > span {
+    display: flex;
+    flex: none;
+    align-items: center;
+    min-width: 0;
+    white-space: nowrap;
+    background: rgba(128, 128, 128, .25);
+}
+
+.presenter-split > span + span {
+    box-shadow: inset 2px 0 0 var(--bs-card-bg);
+}
+
+.presenter-split > span > span {
+    position: relative;
+    z-index: 1;
+    padding: 0 10px;
+}
+
+.presenter-split-b {
+    justify-content: flex-end;
+}
+
+.presenter-split > .presenter-split-draw {
+    background: rgba(128, 128, 128, .12);
+}
+
+.presenter-split > .presenter-split-lead {
+    background: var(--accent);
+    color: #fff;
+}
+
+.presenter-split-none {
+    margin: 12px 0 0;
+    font-size: 16px;
+    line-height: 30px;
+    text-align: center;
+}
+
+.presenter-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 10px;
+    margin-top: 10px;
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+}
+
+.presenter-label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--bs-secondary-color);
+}
+
+.presenter-picks {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--bs-border-color);
+}
+
+.presenter-pick {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 18px;
+    line-height: 1.5;
+}
+
+.presenter-pick-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.presenter-pick-text {
+    flex-shrink: 0;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
 /* ============== Reduced motion ==============
    Stops the motion this file adds on its own; colour, border and underline
    feedback stays. The drag-to-pick slide is Web Animations and already gated
@@ -1512,6 +1729,11 @@ th[aria-sort="descending"] .sort-btn::after {
     .shake,
     #incident-toast {
         animation: none;
+    }
+
+    /* The slide counter appears and goes without a fade. */
+    .presenter-counter {
+        transition: none;
     }
 
     /* The predictions panel expands and the chevrons flip without tweening. */
