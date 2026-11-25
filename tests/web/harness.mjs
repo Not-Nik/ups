@@ -43,6 +43,7 @@ export function loadPage(extraFiles = []) {
             createElement: () => el,
             querySelectorAll: () => [],
             addEventListener() {},
+            removeEventListener() {},
             documentElement: {dataset: {}},
             body: el,
         },

@@ -131,13 +131,15 @@ writes map a bodiless 404 to "This account is not an admin."
 - `api()` helper auto-attaches the bearer header when a token exists. Don't call `fetch` directly for `/api/*`
   (the overlay pages excepted, by design).
 - Theme preference under `ups_theme` (`dark`/`light`/`system`), applied before the first paint by `theme-head.js`.
-- Beyond those two, localStorage holds only the incident toast's read marker (`ups_incidents_seen`) and the
-  overlay's live-match keys (`ups_overlay_*`) — never the user's name, never where the user is. (The overlay's
-  lineups do hold names: the toornament or typed names of the players shown on stream.)
-- `sessionStorage` holds one thing: the presenter's slide list and highlighted names, per tournament under
-  `ups_presenter_<id>` (`loadPresenterState` / `savePresenterState`), so a reload of the tab keeps them and closing
-  it drops them; a stored slide without its type's fields (`presenterSlideValid`) is dropped on load. Never in
-  localStorage, never in the URL.
+- Beyond those two, localStorage holds only the incident toast's read marker (`ups_incidents_seen`), the
+  overlay's live-match keys (`ups_overlay_*`) and the presenter's slide list — never the user's name, never where the
+  user is. (The overlay's lineups do hold names: the toornament or typed names of the players shown on stream. So do
+  the presenter's highlighted users, the predictor names a streamer picked.)
+- The presenter's slide list and highlighted names live per tournament under `ups_presenter_<id>`
+  (`loadPresenterState` / `savePresenterState`), so they outlive the browser session; a stored slide without its
+  type's fields (`presenterSlideValid`) is dropped on load. Each page loads them when its editor first opens, so a
+  second tab's edits only show there after a reload (and the tab saving last wins). privacy.html's "Clear local data"
+  removes them with every other `ups_` key but the theme. Never in the URL.
 
 ## Location state
 
@@ -199,7 +201,7 @@ prediction (`filterNames`; Enter takes the first, the arrows walk the list, Esca
 slides in order, dragged into a new order by their `.pick-handle` or moved with the arrow keys on a focused handle
 (`makePickable` from standings.js, the "Your top N" list's drag, given the slide rows' selector), with Edit and remove. "+ Add slide" opens an inline form in its place (Matches: a day,
 a league and its groups; Standings: a table; Leaderboard: a panel and a tab), Edit opens it filled in. Every change
-goes to `presenterState` and straight to sessionStorage. Start (disabled with no slides) closes the dialog and starts
+goes to `presenterState` and straight to localStorage. Start (disabled with no slides) closes the dialog and starts
 the presentation at the first slide. The form's choices come from `loadMatches`, `loadStandingsRows`,
 `leaderboardData` and the names from one `POST /api/predictions` over every match plus `loadStandingPredictions`,
 loaded on every open; only the matches are required, a failed optional load leaves its type with nothing to offer.

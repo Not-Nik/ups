@@ -214,7 +214,18 @@ test('the split bar leaves out the number of a share under 16 %, not its segment
 test('the editor does not open before the tournament is known', () => {
     run('presenterState = null; state.activeTournament = null; presenterEditor.open()');
     assert.equal(run('presenterState'), null);
+    assert.equal(run(`localStorage.getItem('ups_presenter_null')`), null);
     assert.equal(run(`sessionStorage.getItem('ups_presenter_null')`), null);
+});
+test('the slide list outlives the browser session: the editor reads and saves it in localStorage', () => {
+    const saved = {highlight: ['Alice'], slides: [{type: 'standings', table: 'Erste Liga'}]};
+    run(`localStorage.setItem('ups_presenter_12', ${J(J(saved))})`);
+    run('presenterState = null; state.activeTournament = 12; presenterEditor.open()');
+    assert.deepEqual(plain(run('presenterState')), saved);
+    run(`presenterState.slides.push({type: 'leaderboard', panel: 'league', stage: null, tab: 'All'}); storePresenterState()`);
+    assert.equal(JSON.parse(run(`localStorage.getItem('ups_presenter_12')`)).slides.length, 2);
+    assert.equal(run(`sessionStorage.getItem('ups_presenter_12')`), null);
+    run('presenterEditor.close(); presenterState = null; state.activeTournament = null');
 });
 
 // A stub api() answering the matches and the predictions POST, recording every request.

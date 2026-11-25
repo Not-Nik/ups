@@ -169,13 +169,14 @@ function slideLabel(slide) {
 
 // ============== State ==============
 // The slide list and the highlighted names, built in the editor (presenter-editor.js) and
-// shown by the presentation. Null until the editor first opens, which loads this tab's.
+// shown by the presentation, kept in this browser between sessions. Null until the editor
+// first opens, which loads the tournament's.
 let presenterState = null;
 
 // Saved after every change. A storage that refuses only loses the list at the next reload.
 function storePresenterState() {
     try {
-        savePresenterState(sessionStorage, state.activeTournament, presenterState);
+        savePresenterState(localStorage, state.activeTournament, presenterState);
     } catch {
         // Nothing to tell the user: the list stays usable in this page.
     }

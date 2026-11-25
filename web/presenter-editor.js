@@ -55,7 +55,7 @@ const presenterEditor = {
     // Not before the tournament is known: its slides are stored under its id.
     open() {
         if (state.activeTournament == null) return;
-        presenterState ??= loadPresenterState(sessionStorage, state.activeTournament);
+        presenterState ??= loadPresenterState(localStorage, state.activeTournament);
         const modal = $('presenter-modal');
         this.data = null;
         this.failed = false;
