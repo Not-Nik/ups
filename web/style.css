@@ -1728,8 +1728,7 @@ body.presenting #incident-toast {
     color: var(--bs-secondary-color);
 }
 
-/* Standings and leaderboard slides are shown, not used: nothing in them takes a click. */
-#presenter .sort-btn,
+/* The tables sort on a header click as on the page; links (team names) take no click. */
 #presenter a {
     pointer-events: none;
 }
@@ -1737,10 +1736,6 @@ body.presenting #incident-toast {
 #presenter a {
     color: inherit;
     text-decoration: none;
-}
-
-#presenter th[aria-sort] .sort-btn::after {
-    content: none;
 }
 
 #presenter .presenter-highlight > td {

@@ -195,6 +195,7 @@ const presenter = {
     token: 0,             // bumped by every load and by leaving; a load renders only if still current
     keyFetched: new Map(), // cache key -> when this presentation last reloaded it
     rendered: new Map(),  // slide index -> its last render, put back up while a reload runs
+    sorts: new Map(),     // slide index -> its table's sort ({key, asc}), kept across reloads
     timer: null,          // the minute reload of the slide on screen
     counterTimer: null,
 };
@@ -221,6 +222,7 @@ function startPresentation(index = 0) {
     const layer = $('presenter');
     presenter.keyFetched.clear();
     presenter.rendered.clear();
+    presenter.sorts.clear();
     show(layer);
     document.body.classList.add('presenting');
     presenterFit();
@@ -281,7 +283,7 @@ async function presenterLoad(index, force) {
     try {
         const data = await slideData(slide, state.activeTournament, force);
         if (token !== presenter.token) return;
-        el = renderSlide(slide, data);
+        el = renderSlide(slide, data, presenterSlideSort(index));
     } catch (err) {
         if (token !== presenter.token) return;
         console.error(err);
@@ -292,6 +294,16 @@ async function presenterLoad(index, force) {
     const top = stage.scrollTop;
     stage.replaceChildren(el);
     stage.scrollTop = top;
+    presenterKeepFocus();
+}
+
+// The keys are heard on the layer, so the focus must stay inside it: a header the pointer
+// sorted by hands it back, and a re-render that took the focused element along gives it back.
+function presenterKeepFocus() {
+    const layer = $('presenter');
+    if (presenting() && document.activeElement !== layer) {
+        layer.focus({preventScroll: true});
+    }
 }
 
 // Drops the cached loads of `keys` that are due: all of them when `force`, else those this
@@ -348,15 +360,23 @@ async function slideData(slide, tournamentId, force) {
 
 const presenterGoneLine = () => statusLine({text: 'This slide no longer matches anything in the tournament.'});
 
-// A slide as an element, built off-screen.
-function renderSlide(slide, data) {
+// The sort of slide `index`'s table, the object sortableTable updates on every header
+// click, so a reload or a return to the slide keeps the column. A null key is the table's
+// own first order (position, rank).
+function presenterSlideSort(index) {
+    if (!presenter.sorts.has(index)) presenter.sorts.set(index, {key: null, asc: true});
+    return presenter.sorts.get(index);
+}
+
+// A slide as an element, built off-screen; `sort` is its table's (presenterSlideSort).
+function renderSlide(slide, data, sort) {
     switch (slide.type) {
         case 'matches':
             return data.sections.length ? presenterMatchesSlide(slide, data) : presenterGoneLine();
         case 'standings':
-            return presenterStandingsSlide(slide, data);
+            return presenterStandingsSlide(slide, data, sort);
         case 'leaderboard':
-            return presenterLeaderboardSlide(slide, data);
+            return presenterLeaderboardSlide(slide, data, sort);
         default:
             return presenterGoneLine();
     }
@@ -365,21 +385,22 @@ function renderSlide(slide, data) {
 // ============== Standings and leaderboard slides ==============
 const presenterSlideTitle = slide => `<h1 class="slide-title">${escapeHtml(slideLabel(slide))}</h1>`;
 
-// One group's standings table in position order, with its C column where anyone predicted
-// the group; the table's own dropdown, "Your top N" box and sort clicks are not built.
-function presenterStandingsSlide(slide, {rows, picks}) {
+// One group's standings table, sortable like the view's and opening in position order,
+// with its C column where anyone predicted the group; the view's dropdown and "Your top N"
+// box are not built.
+function presenterStandingsSlide(slide, {rows, picks}, sort) {
     const table = findStandingsTable(standingsStages(rows), slide.table);
     if (!table) return presenterGoneLine();
     const {group_id} = table.rows[0];
     const crowd = crowdAverages(table.rows, picks.filter(p => p.group_id === group_id));
     const root = makeEl('div', {className: 'slide-standings'});
     root.insertAdjacentHTML('beforeend', presenterSlideTitle(slide));
-    root.append(standingsTable(table.rows, crowd && crowdColumn(crowd), {sort: {key: 'position', asc: true}}).card);
+    root.append(standingsTable(table.rows, crowd && crowdColumn(crowd), {sort}).card);
     return root;
 }
 
-// One tab of one panel, its whole table; the stage scrolls it.
-function presenterLeaderboardSlide(slide, {matches, predictions, standingRows, standingPicks}) {
+// One tab of one panel, its whole table, sortable like the view's; the stage scrolls it.
+function presenterLeaderboardSlide(slide, {matches, predictions, standingRows, standingPicks}, sort) {
     const categories = slide.panel === 'league'
         ? leagueLeaderboardCategories(standingRows, standingPicks)
         : matchLeaderboardCategories(matches, predictions);
@@ -389,7 +410,7 @@ function presenterLeaderboardSlide(slide, {matches, predictions, standingRows, s
     const root = makeEl('div', {className: 'slide-leaderboard'});
     root.insertAdjacentHTML('beforeend', presenterSlideTitle(slide));
     root.append(rows.length
-        ? leaderboardTable(rows, columns, null, {highlight: new Set(presenterState.highlight)})
+        ? leaderboardTable(rows, columns, null, {highlight: new Set(presenterState.highlight), sort})
         : statusLine({text: empty}));
     return root;
 }
@@ -514,6 +535,9 @@ function bindPresenter() {
     const layer = $('presenter');
     const stage = $('presenter-stage');
     layer.addEventListener('keydown', presenterKeydown);
+    stage.addEventListener('click', e => {
+        if (e.target.closest('.sort-btn')) presenterKeepFocus();
+    });
     // The wheel over the counter scrolls the slide too.
     layer.addEventListener('wheel', e => {
         if (!stage.contains(e.target)) stage.scrollBy(0, e.deltaY);

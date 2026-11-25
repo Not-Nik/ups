@@ -429,10 +429,12 @@ const leagueGroupColumns = max => {
 // `tables` (name -> ?table= param, from predictorTables) turns the names into links to
 // their picks in the Standings view; a name it lacks stays plain text.
 // `highlight` (a Set of names) is the presenter's: it marks those rows instead of
-// adding the "You" marker.
-function leaderboardTable(rows, columns, tables = null, {highlight = null} = {}) {
+// adding the "You" marker. `sort` is sortableTable's shared sort object, the presenter's
+// per slide; without one each table keeps its own.
+function leaderboardTable(rows, columns, tables = null, {highlight = null, sort = null} = {}) {
     const {card, trs} = sortableTable(rows, columns, {
         sortKey: 'rank',
+        sort,
         tableClass: 'leaderboard-table',
         bodyClass: 'leaderboard-scroll',
     });

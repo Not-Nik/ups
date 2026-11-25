@@ -233,12 +233,15 @@ dash without a pick, green/red once the match is finished). Predictions come thr
 the misses. A slide whose day, league or groups are gone says so; a bracket stage is never offered nor shown (`presenterIsLeagueMatch`),
 even where its round shares a league day's name.
 A standings slide is one group's `standingsTable` in position order (title `slideLabel`) with the C column from
-`crowdAverages` where the group has picks; no dropdown, "Your top N" box or sort clicks. A leaderboard slide is the
+`crowdAverages` where the group has picks; no dropdown or "Your top N" box. A leaderboard slide is the
 full table of one panel's tab (`leaderboardTable` with the tab's columns, from `leaderboardData`), the stage
 scrolling it; names are plain text, no "You", and highlighted users' rows carry `.presenter-highlight` (the accent
 tint). Both tables use the stage's own px type scale (20px cells, `.presenter-stage .data-table`), so ten standings
-rows fit under the title. Inside `#presenter` links and sort buttons ignore the pointer, sort arrows and the exact-score bubble are
-not drawn. A leaderboard tab with no rows shows its `empty` line.
+rows fit under the title. Both sort on a header click like the page's tables (`sortableTable`, arrows and all), each
+slide with its own sort object (`presenterSlideSort`, by slide index, reset on Start), so the 60 s reload and a return
+to the slide keep the column; they open by `#` / rank. A header click and every re-render hand the focus back to
+`#presenter` (`presenterKeepFocus`), which is where the keys are heard. Inside `#presenter` links ignore the pointer and the exact-score
+bubble is not drawn. A leaderboard tab with no rows shows its `empty` line.
 
 A stage of a bracket format (`BRACKET_STAGE_TYPES`) is drawn as a bracket instead of a day grid (bracket.js), inside the
 matches view — there is no sixth tab. Its matches never enter the section grid, and its nodes come from
