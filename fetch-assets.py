@@ -11,17 +11,23 @@ Source: the community OverFast API (hero `portrait`, map `screenshot`, role `ico
 set of assets to fetch is driven by web/heroes/heroes.json, web/maps/maps.json and
 web/roles/roles.json, so adding entry there and re-running is all that's needed to pull
 a new icon.
+
+OverFast serves its own images (the map screenshots) from /static/, and its server has been
+seen listing one it then answers 404 for. Those are retried from the same path in OverFast's
+source repository, where the file comes from.
 """
 import argparse
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Lives at the repo root, next to web/, but also works from inside web/ — the assets are always under it.
 WEB = HERE if os.path.isdir(os.path.join(HERE, "heroes")) else os.path.join(HERE, "web")
 OVERFAST = "https://overfast-api.tekrop.fr"
+OVERFAST_SOURCE = "https://raw.githubusercontent.com/TeKrop/overfast-api/main"
 
 
 def fetch_json(url):
@@ -32,6 +38,27 @@ def fetch_json(url):
 def manifest_keys(path):
     with open(path) as f:
         return [entry["key"] for entry in json.load(f)]
+
+
+def fallback_url(url):
+    """The same file in OverFast's repository, for an image its own server hosts; else None."""
+    prefix = f"{OVERFAST}/static/"
+    if not url.startswith(prefix):
+        return None
+    return f"{OVERFAST_SOURCE}/static/{url[len(prefix):]}"
+
+
+def download(url, dest):
+    """Fetch url to dest, falling back to OverFast's repository. Returns the URL that worked."""
+    try:
+        urllib.request.urlretrieve(url, dest)
+        return url
+    except urllib.error.HTTPError:
+        fallback = fallback_url(url)
+        if not fallback:
+            raise
+        urllib.request.urlretrieve(fallback, dest)
+        return fallback
 
 
 def sync(name, manifest, out_dir, ext, list_url, image_field, force):
@@ -49,7 +76,8 @@ def sync(name, manifest, out_dir, ext, list_url, image_field, force):
             failed += 1
             continue
         try:
-            urllib.request.urlretrieve(url, dest)
+            if download(url, dest) != url:
+                print(f"  {name}: '{key}' missing on OverFast, fetched from its repository")
             ok += 1
         except Exception as err:  # network / write error — keep going for the rest
             print(f"  {name}: failed '{key}': {err}")

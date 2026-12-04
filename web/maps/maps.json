@@ -22,7 +22,7 @@
   {"key": "route-66", "name": "Route 66", "mode": "Escort"},
   {"key": "shambali-monastery", "name": "Shambali Monastery", "mode": "Escort"},
   {"key": "watchpoint-gibraltar", "name": "Watchpoint: Gibraltar", "mode": "Escort"},
-  {"key": "watchpoint-grimsvotn", "name": "Watchpoint: Grimsvötn", "mode": "Escort"},
+  {"key": "grimsvotn", "name": "Watchpoint: Grimsvötn", "mode": "Escort"},
   {"key": "colosseo", "name": "Colosseo", "mode": "Push"},
   {"key": "esperanca", "name": "Esperança", "mode": "Push"},
   {"key": "new-queen-street", "name": "New Queen Street", "mode": "Push"},
