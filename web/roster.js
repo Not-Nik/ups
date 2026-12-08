@@ -3,9 +3,6 @@
 // each with a search box that filters what's already loaded. Each list loads once,
 // the first time its view opens.
 
-// Case- and accent-insensitive: "muller" finds "Müller".
-const searchKey = s => (s ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-
 // Per view, re-run its search once its list is bound (see setRosterSearch).
 const rosterSearches = {};
 

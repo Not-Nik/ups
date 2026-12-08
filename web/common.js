@@ -183,6 +183,9 @@ const predictionRowHTML = (p, sep = ' : ', current = sep, {match = null, you = '
 const DEFAULT_PICK_COUNT = 4;
 
 // ============== DOM helpers ==============
+// What a search compares, case- and accent-insensitive: "muller" finds "Müller".
+const searchKey = s => (s ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+
 const show = el => el.classList.remove('d-none');
 const hide = el => el.classList.add('d-none');
 const setHidden = (el, hidden) => el.classList.toggle('d-none', hidden);

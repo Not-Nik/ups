@@ -22,7 +22,10 @@ Vanilla HTML/CSS/JS, **no build step**. Files are served as-is.
 - `incidents.html` / `incidents.js` — incident write-ups hardcoded in `INCIDENTS` (no endpoint — publishing means
   prepending an entry); the same script also runs on tournament.html and toasts the newest one once per change of
   the list (content fingerprint under `ups_incidents_seen`)
-- `admin.html` / `admin.js` — admin panel: add tournaments and matches, set each league stage's pick count
+- `admin.html` / `admin.js` — admin panel: add tournaments and matches (one row per match, any number of them
+  stored by one submit into the stage, optional group and round picked under the rows; every picker is a button
+  over a search box that narrows its entries as you type, and stage, group and round also take a typed name that
+  is no entry yet), set each league stage's pick count
   and whether its groups stay predictable after their first result, each tournament's refresh interval,
   and release a passwordless account so its name can be claimed again
   (login-gated, admin-only)
@@ -92,7 +95,7 @@ All JSON. Auth via `Authorization: Bearer <token>`.
 | POST   | `/api/account/release` | admin| `{name}` — ends a passwordless account's seven-day claim window right away, so its name can be claimed again (a takeover drops the old owner's sessions and keeps the predictions; the claimer gets a fresh token from `/api/submit`). Returns `{name}` (the stored casing). `BadRequest` for unknown names and for accounts with a password, which are never claimable |
 | POST   | `/api/tournament`      | admin| `{name, toornament_id?}` (+ a dummy `tournament_id`) — creates a tournament; the id is auto-assigned and returned on `/api/tournaments` |
 | POST   | `/api/tournament/:id/refresh` | admin| The interval as a bare JSON number (e.g. `21600`) — sets the shortest gap between two toornament refreshes of the tournament, in seconds, 60 to 604800 (a week). `BadRequest` outside that range or for an unknown tournament. Applies to the next request at once; the admin panel edits it in minutes |
-| POST   | `/api/match`           | admin| Full `Match` body: `tournament_id`, `team_a/b`, `logo_a/b`, `score_a/b?`, `stage_name`, `group_name`, `round_name`, plus optional `stage_type`, `stage_number`, `toornament_id` (+ dummy `id`) |
+| POST   | `/api/match`           | admin| A JSON array of full `Match` bodies, stored all or nothing (one transaction): `tournament_id`, `team_a/b`, `logo_a/b`, `score_a/b?`, `stage_name`, `group_name` (`""` for a match without a group), `round_name`, plus optional `stage_type`, `stage_number`, `toornament_id` (+ dummy `id`). Teams, stage, group and round are looked up by name and created where the tournament has none. `BadRequest` for an empty array |
 | -      | `/api/proxy`           | -    | Image proxy for team logos; every `<img>` goes through it (`proxied(url)` in common.js)      |
 
 A standings row carries `stage_name`, `stage_number`, `stage_type`, `group_id` (what a `/api/submit` standings entry takes), `group_name`, `group_number`, `position`, `rank`
@@ -210,7 +213,7 @@ A dropdown at the right end of the open table's title line (`#standings-predicto
 title's size so the line keeps its height; one element, moved into whichever card is open and along with a rebuilt one)
 swaps the C column for one person's picks: it lists
 Community and everyone who predicted the open group (`predictorPlaces`, the same picks the crowd counts), A to Z, the
-logged-in user marked "You", behind a search box (`searchKey` from roster.js, every typed word; Enter takes the first
+logged-in user marked "You", behind a search box (`searchKey` from common.js, every typed word; Enter takes the first
 name left, arrow keys walk the list, Escape closes). A person's column (`predictorColumn`) shows their predicted place,
 coloured the same way, and a dash for the teams they left out, which sort last; no hover bubble, the place being exact.
 Switching rebuilds only the table (`showPredictor`), moving the "Your top N" box below it over as it stands. The choice
@@ -347,6 +350,8 @@ Sorting:
       failed (app.js's `statusMsg` is the string form a predictions panel uses)
     - `loadImage(src)` — Promise wrapper around `new Image()`
     - `firstInt(s)` — first `\d+` match as integer or `NaN`
+    - `searchKey(s)` — what a search compares: lowercased, accents stripped. Shared by the roster searches, the
+      standings' predictor dropdown and the admin panel's pickers
     - `groupBy(items, key)` — returns `Map<key, [[item, index], ...]>`
     - `sortableTable(rows, columns, {sortKey, tableClass, bodyClass})` (app.js) — a card with a `.data-table`
       sorted by clicking its headers; returns `{card, trs}`

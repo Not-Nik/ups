@@ -103,65 +103,32 @@
             <div class="col-lg-7">
                 <div class="card border-0 shadow-sm h-100">
                     <div class="card-body p-4">
-                        <h2 class="h5 fw-bold">New match</h2>
+                        <h2 class="h5 fw-bold">New matches</h2>
                         <div class="mb-3">
                             <label for="match-tournament" class="form-label">Tournament</label>
                             <select id="match-tournament" class="form-select"></select>
                         </div>
                         <div id="match-tournaments-status" class="mb-3 d-none"></div>
-                        <div class="row g-3 mb-3">
-                            <div class="col-6">
-                                <label for="team-btn-a" class="form-label">Team A</label>
-                                <div class="admin-team-picker">
-                                    <button type="button" class="admin-team-btn" id="team-btn-a" aria-haspopup="listbox" aria-expanded="false"></button>
-                                    <div class="admin-team-list d-none" id="team-list-a" role="listbox"></div>
-                                </div>
-                            </div>
-                            <div class="col-6">
-                                <label for="team-btn-b" class="form-label">Team B</label>
-                                <div class="admin-team-picker">
-                                    <button type="button" class="admin-team-btn" id="team-btn-b" aria-haspopup="listbox" aria-expanded="false"></button>
-                                    <div class="admin-team-list d-none" id="team-list-b" role="listbox"></div>
-                                </div>
-                            </div>
-                        </div>
                         <div id="match-entries-status" class="mb-3 d-none"></div>
-                        <div class="row g-3 mb-3">
-                            <div class="col-6">
-                                <label for="match-score-a" class="form-label">Score A <span class="text-secondary">(final)</span></label>
-                                <input id="match-score-a" type="number" min="0" class="form-control">
-                            </div>
-                            <div class="col-6">
-                                <label for="match-score-b" class="form-label">Score B <span class="text-secondary">(final)</span></label>
-                                <input id="match-score-b" type="number" min="0" class="form-control">
-                            </div>
+                        <div id="match-rows"></div>
+                        <div class="d-flex align-items-center justify-content-between gap-3 mb-3">
+                            <button id="match-add-row" type="button" class="btn btn-sm btn-outline-secondary flex-shrink-0">+ Add another match</button>
+                            <span class="small text-secondary text-end">Scores are final results; leave them empty for a match still to be played.</span>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-6">
                                 <label for="section-btn-stage" class="form-label">Stage</label>
-                                <div class="admin-team-picker"
->
-                                    <button type="button" class="admin-team-btn" id="section-btn-stage" aria-haspopup="listbox" aria-expanded="false"></button>
-                                    <div class="admin-team-list d-none" id="section-list-stage" role="listbox"></div>
-                                </div>
+                                <div id="section-stage"></div>
                             </div>
                             <div class="col-6">
-                                <label for="section-btn-group" class="form-label">Group</label>
-                                <div class="admin-team-picker"
->
-                                    <button type="button" class="admin-team-btn" id="section-btn-group" aria-haspopup="listbox" aria-expanded="false"></button>
-                                    <div class="admin-team-list d-none" id="section-list-group" role="listbox"></div>
-                                </div>
+                                <label for="section-btn-group" class="form-label">Group <span class="text-secondary">(optional)</span></label>
+                                <div id="section-group"></div>
                             </div>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-6">
                                 <label for="section-btn-round" class="form-label">Round</label>
-                                <div class="admin-team-picker"
->
-                                    <button type="button" class="admin-team-btn" id="section-btn-round" aria-haspopup="listbox" aria-expanded="false"></button>
-                                    <div class="admin-team-list d-none" id="section-list-round" role="listbox"></div>
-                                </div>
+                                <div id="section-round"></div>
                             </div>
                             <div class="col-6">
                                 <label for="match-stage-number" class="form-label">Stage number <span class="text-secondary">(auto-filled, editable)</span></label>
@@ -172,10 +139,6 @@
                             <div class="col-6">
                                 <label for="match-stage-type" class="form-label">Stage type <span class="text-secondary">(optional)</span></label>
                                 <input id="match-stage-type" type="text" class="form-control" placeholder="e.g. Swiss">
-                            </div>
-                            <div class="col-6">
-                                <label for="match-toornament" class="form-label">Toornament id <span class="text-secondary">(optional)</span></label>
-                                <input id="match-toornament" type="text" class="form-control">
                             </div>
                         </div>
                         <button id="match-submit" class="btn btn-primary w-100">Add match</button>

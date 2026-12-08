@@ -73,8 +73,7 @@ async function loadList(what, load, where = [], retry = null) {
 // An empty field is null, meaning "not set", like before. A value the server would
 // answer with an error shakes the field, says what it wants, and gives undefined, so
 // nothing is sent at all; callers bail out on undefined.
-const intOrNull = (id, label) => {
-    const el = $(id);
+const intOrNull = (el, label) => {
     const want = `${label} must be a whole number from 0 up, or empty.`;
     const reject = msg => {
         toast(msg);
@@ -199,7 +198,8 @@ async function submitTournament(btn) {
         toast('Tournament created.', true);
         $('tournament-name').value = '';
         $('tournament-toornament').value = '';
-        await loadTournamentOptions(); // the new tournament lands in the match form
+        await loadTournamentOptions(); // the new tournament lands in the match form,
+        switchMatchTournament(); // which must not keep the teams and sections of the old one
         loadPickCounts(); // ... and the select above the pick counts starts over
     } catch (e) {
         report(e, 'Tournament could not be added', true);
@@ -374,94 +374,124 @@ async function submitRelease(btn) {
 }
 
 // ============== Pickers ==============
-// <option> can't render images, so every pick is a custom listbox: a button
-// showing the current value, and a panel of rows. Team rows carry logos;
-// stage/group/round rows come from existing matches and offer "Custom…" to
-// fall back to free text.
+// <option> can't render images, so every pick is a custom listbox: a button showing the
+// current value, and a panel holding a search box over the entries. Typing narrows them.
+// Team entries carry logos and are the tournament's own; stage/group/round entries come
+// from existing matches, and a typed name that isn't among them can be used as it is.
 
-const pickers = {};
+const allPickers = new Set();
 let teamLogos = new Map();
+let teamNames = [];
+let teamsEmpty = null; // what a team list says while it is empty, see loadTournamentData
 let sectionCombos = new Map(); // "stage\0group\0round" -> {stage_number, stage_type}
-let sectionNames = {stage: [], group: [], round: []};
 
-function makePicker({key, btn, list, placeholder, render, onSelect, custom = false}) {
-    const picker = {btn, list, value: '', customEl: null};
-    pickers[key] = picker;
+// render(value) -> the nodes of one entry (or of the button). `custom` lets a typed name
+// that is no entry be taken as the value; `emptyLabel` adds an entry that sets no value.
+function makePicker({id, ariaLabel, render, onSelect, custom = false, emptyLabel = null}) {
+    const btn = makeEl('button', {type: 'button', className: 'admin-team-btn'});
+    if (id) btn.id = id;
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    const search = makeEl('input', {
+        type: 'text',
+        className: 'form-control form-control-sm admin-team-search',
+        placeholder: custom ? 'Search or type a new name…' : 'Search…',
+        autocomplete: 'off',
+    });
+    search.setAttribute('aria-label', 'Search');
+    const rows = makeEl('div', {className: 'admin-team-rows', role: 'listbox'});
+    const panel = makeEl('div', {className: 'admin-team-list d-none'});
+    panel.append(search, rows);
+    const el = makeEl('div', {className: 'admin-team-picker'});
+    el.append(btn, panel);
 
-    // render(value) -> array of nodes for one row (or the button)
+    const picker = {el, btn, value: ''};
+    let names = [];
+    let emptyNote = null;
+    allPickers.add(picker);
+
+    // A button named by aria-label alone would hide what is picked from a screen reader.
     const renderBtn = () => {
         btn.replaceChildren(...render(picker.value));
+        if (ariaLabel) btn.setAttribute('aria-label', picker.value ? `${ariaLabel}: ${picker.value}` : ariaLabel);
     };
 
+    const isOpen = () => !panel.classList.contains('d-none');
+
     picker.close = () => {
-        list.classList.add('d-none');
+        panel.classList.add('d-none');
         btn.setAttribute('aria-expanded', 'false');
     };
 
     picker.set = (name, {notify = true} = {}) => {
         picker.value = name;
         renderBtn();
-        picker.close();
+        if (isOpen()) {
+            picker.close();
+            btn.focus();
+        }
         if (notify && onSelect) onSelect(name);
     };
 
-    picker.toCustom = () => {
-        picker.close();
-        const input = makeEl('input', {
-            type: 'text',
-            className: 'form-control',
-            value: picker.value,
-            placeholder,
+    // The entries are reached with the arrow keys, so Tab leaves the picker in one step.
+    const entry = (nodes, value, cls = '') => {
+        const item = makeEl('button', {
+            type: 'button',
+            className: `admin-team-item ${cls}`.trim(),
+            role: 'option',
+            tabIndex: -1,
         });
-        input.addEventListener('input', () => {
-            picker.value = input.value.trim();
-            onSelect?.(picker.value);
-        });
-        btn.replaceWith(input);
-        picker.customEl = input;
-        input.focus();
-        input.select();
+        item.append(...nodes);
+        item.addEventListener('click', () => picker.set(value));
+        return item;
     };
 
-    // fill(names, empty) rebuilds the list. `empty` stands in for the "nothing here yet"
-    // line where the list is empty because loading it went wrong.
-    picker.fill = (names, empty = null) => {
-        if (picker.customEl) return; // stay in custom mode
-        picker.value = '';
-        renderBtn();
-        const items = names.map(name => {
-            const item = makeEl('button', {type: 'button', className: 'admin-team-item', role: 'option'});
-            item.append(...render(name));
-            item.addEventListener('click', () => picker.set(name));
-            return item;
+    const sameName = (a, b) => searchKey(a) === searchKey(b);
+
+    // The entries left by what is typed: those containing every typed word.
+    const renderRows = () => {
+        const text = search.value.trim();
+        const terms = searchKey(text).split(/\s+/).filter(Boolean);
+        const hits = names.filter(name => {
+            const key = searchKey(name);
+            return terms.every(t => key.includes(t));
         });
-        if (!names.length) {
-            items.push(makeEl('div', {
-                className: 'admin-team-empty',
-                textContent: empty ?? (custom
-                    ? 'No entries yet — or pick "Custom…" below.'
-                    : 'No entries yet.'),
-            }));
+        const items = [];
+        if (emptyLabel && !terms.length) items.push(entry([label('', emptyLabel)], ''));
+        items.push(...hits.map(name => entry(render(name), name)));
+        // A name that only differs from an entry by case or accents is that entry, not a
+        // second one next to it.
+        if (custom && text && !names.some(name => sameName(name, text))) {
+            items.push(entry([label(`Use "${text}"`)], text, 'admin-team-custom'));
         }
-        if (custom) {
-            const customItem = makeEl('button', {
-                type: 'button',
-                className: 'admin-team-item admin-team-custom',
-                textContent: 'Custom…',
-            });
-            customItem.addEventListener('click', picker.toCustom);
-            items.push(customItem);
+        let note = null;
+        if (!names.length && !text) {
+            note = emptyNote ?? (custom ? 'No entries yet. Type a name to add one.' : 'No entries yet.');
+        } else if (!hits.length && !custom) {
+            note = 'No match.';
         }
-        list.replaceChildren(...items);
+        if (note) items.push(makeEl('div', {className: 'admin-team-empty', textContent: note}));
+        rows.replaceChildren(...items);
     };
 
-    picker.reset = () => {
-        if (picker.customEl) {
-            picker.customEl.replaceWith(btn);
-            picker.customEl = null;
-        }
-        picker.value = '';
+    picker.open = (text = '') => {
+        closeAllPickers(picker);
+        search.value = text;
+        renderRows();
+        panel.classList.remove('d-none');
+        btn.setAttribute('aria-expanded', 'true');
+        search.focus();
+    };
+
+    // fill(names, empty) swaps the entries. `empty` stands in for the "nothing here yet"
+    // line where the list is empty because loading it went wrong. A value the new entries
+    // no longer hold is dropped, unless any name is a value here anyway.
+    picker.fill = (list, empty = null) => {
+        names = list;
+        emptyNote = empty;
+        if (!custom && picker.value && !names.includes(picker.value)) picker.value = '';
         renderBtn();
+        if (isOpen()) renderRows();
     };
 
     picker.clear = () => {
@@ -469,19 +499,70 @@ function makePicker({key, btn, list, placeholder, render, onSelect, custom = fal
         renderBtn();
     };
 
+    picker.destroy = () => {
+        allPickers.delete(picker);
+        el.remove();
+    };
+
+    const items = () => [...rows.querySelectorAll('.admin-team-item')];
+
     btn.addEventListener('click', e => {
         e.stopPropagation();
-        closeAllPickers(picker);
-        const opened = list.classList.toggle('d-none');
-        btn.setAttribute('aria-expanded', String(opened));
+        if (isOpen()) picker.close();
+        else picker.open();
     });
-    list.addEventListener('click', e => e.stopPropagation());
+    // Typing on the closed picker starts the search with that character.
+    btn.addEventListener('keydown', e => {
+        if (isOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            picker.open();
+        } else if (e.key.length === 1 && e.key !== ' ') {
+            e.preventDefault();
+            picker.open(e.key);
+        }
+    });
+    search.addEventListener('input', renderRows);
+    search.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            // The entry that is what was typed, else the first one left.
+            const text = search.value.trim();
+            const exact = text && names.find(name => sameName(name, text));
+            if (exact) picker.set(exact);
+            else items()[0]?.click();
+        } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            items()[0]?.focus();
+        }
+    });
+    rows.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        e.preventDefault();
+        const all = items();
+        const at = all.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1);
+        if (at < 0) search.focus();
+        else all[Math.min(at, all.length - 1)]?.focus();
+    });
+    panel.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            picker.close();
+            btn.focus();
+        } else if (e.key === 'Tab') {
+            // Back on the button before the panel hides, so Tab moves on from the picker.
+            btn.focus();
+            picker.close();
+        }
+    });
+    panel.addEventListener('click', e => e.stopPropagation());
 
+    renderBtn();
     return picker;
 }
 
 const closeAllPickers = except => {
-    for (const p of Object.values(pickers)) {
+    for (const p of allPickers) {
         if (p !== except) p.close();
     }
 };
@@ -493,49 +574,46 @@ const label = (name, placeholder) => makeEl('span', {
     textContent: name || placeholder,
 });
 
-const teamRender = name => {
+const teamRender = placeholder => name => {
     const nodes = [];
     const logo = name ? teamLogos.get(name) : '';
     if (logo) nodes.push(makeEl('img', {className: 'admin-team-logo', src: proxied(logo), alt: ''}));
-    nodes.push(label(name, 'Select team…'));
+    nodes.push(label(name, placeholder));
     return nodes;
 };
 
-makePicker({
-    key: 'team-a', btn: $('team-btn-a'), list: $('team-list-a'),
-    placeholder: 'Team A', render: teamRender,
-});
-makePicker({
-    key: 'team-b', btn: $('team-btn-b'), list: $('team-list-b'),
-    placeholder: 'Team B', render: teamRender,
-});
+// The stage, group and round every match of the form shares. Picking a combination an
+// existing match uses fills the stage number and type from that match.
+const sectionPicker = (key, placeholder, emptyLabel = null) => {
+    const picker = makePicker({
+        id: `section-btn-${key}`,
+        render: name => [label(name, placeholder)],
+        onSelect: syncSection,
+        custom: true,
+        emptyLabel,
+    });
+    $(`section-${key}`).append(picker.el);
+    return picker;
+};
 
-// Picking an existing stage/group/round combo fills the stage number and type
-// from a match that already uses it.
-const sectionRender = placeholder => name => [label(name, placeholder)];
-
-makePicker({
-    key: 'stage', btn: $('section-btn-stage'), list: $('section-list-stage'),
-    placeholder: 'Select stage…', render: sectionRender('Select stage…'), custom: true,
-    onSelect: syncSection,
-});
-makePicker({
-    key: 'group', btn: $('section-btn-group'), list: $('section-list-group'),
-    placeholder: 'Select group…', render: sectionRender('Select group…'), custom: true,
-    onSelect: syncSection,
-});
-makePicker({
-    key: 'round', btn: $('section-btn-round'), list: $('section-list-round'),
-    placeholder: 'Select round…', render: sectionRender('Select round…'), custom: true,
-    onSelect: syncSection,
-});
+// A match needs no group: a seeding week's has a stage and a round only.
+const sectionPickers = {
+    stage: sectionPicker('stage', 'Select stage…'),
+    group: sectionPicker('group', 'No group', 'No group'),
+    round: sectionPicker('round', 'Select round…'),
+};
 
 function syncSection() {
-    const key = [pickers.stage.value, pickers.group.value, pickers.round.value].join('\u0000');
-    const combo = sectionCombos.get(key);
+    const {stage, group, round} = sectionPickers;
+    const combo = sectionCombos.get([stage.value, group.value, round.value].join('\u0000'));
     if (!combo) return;
     $('match-stage-number').value = combo.stage_number ?? '';
     $('match-stage-type').value = combo.stage_type ?? '';
+}
+
+function clearSection() {
+    for (const picker of Object.values(sectionPickers)) picker.clear();
+    for (const id of ['match-stage-number', 'match-stage-type']) $(id).value = '';
 }
 
 // The tournament the match form is filled for: its id, or null while the select holds
@@ -546,19 +624,13 @@ const matchTournamentId = () => {
     return isNaN(tid) ? null : tid;
 };
 
-async function loadTournamentData() {
+// What the match form offers, read off a tournament's matches: its teams with their
+// logos, and the stages, groups and rounds in use. `failed` marks lists that are empty
+// because the matches could not be loaded.
+function showTournamentData(matches, failed = false) {
     teamLogos = new Map();
     sectionCombos = new Map();
     const stages = new Set(), groups = new Set(), rounds = new Set();
-    const tid = matchTournamentId();
-    let matches = [];
-    let failed = false;
-    if (tid !== null) {
-        const list = await loadList('Matches', () => api(`/api/matches/${tid}`),
-            [$('match-entries-status')], loadTournamentData);
-        if (Array.isArray(list)) matches = list;
-        else failed = true;
-    }
     for (const m of matches) {
         for (const side of ['a', 'b']) {
             const team = m[`team_${side}`];
@@ -573,91 +645,210 @@ async function loadTournamentData() {
         }
     }
     const sortByName = (a, b) => a.localeCompare(b);
-    sectionNames = {
-        stage: [...stages].sort(sortByName),
-        group: [...groups].sort(sortByName),
-        round: [...rounds].sort(compareDays),
-    };
-    const teamNames = [...teamLogos.keys()].sort(sortByName);
+    teamNames = [...teamLogos.keys()].sort(sortByName);
     // An empty list that came off a failed request must not read as a tournament nobody
     // has made a match in yet.
     const empty = failed ? 'Matches could not be loaded.' : null;
-    pickers['team-a'].fill(teamNames, empty);
-    pickers['team-b'].fill(teamNames, empty);
-    pickers.stage.fill(sectionNames.stage, empty);
-    pickers.group.fill(sectionNames.group, empty);
-    pickers.round.fill(sectionNames.round, empty);
+    teamsEmpty = empty;
+    for (const row of matchRows) {
+        row.a.fill(teamNames, empty);
+        row.b.fill(teamNames, empty);
+    }
+    sectionPickers.stage.fill([...stages].sort(sortByName), empty);
+    sectionPickers.group.fill([...groups].sort(sortByName), empty);
+    sectionPickers.round.fill([...rounds].sort(compareDays), empty);
+}
+
+// Only the newest load may fill the form: an answer for a tournament the select has
+// since left would offer that tournament's teams, and a team picked from them is created
+// in the one being filled.
+let tournamentLoads = 0;
+
+async function loadTournamentData() {
+    const load = ++tournamentLoads;
+    const tid = matchTournamentId();
+    let matches = [];
+    let failed = false;
+    if (tid !== null) {
+        const list = await loadList('Matches', () => api(`/api/matches/${tid}`),
+            [$('match-entries-status')], loadTournamentData);
+        if (load !== tournamentLoads) return;
+        if (Array.isArray(list)) matches = list;
+        else failed = true;
+    }
+    showTournamentData(matches, failed);
 }
 
 // ============== Matches ==============
+// The form holds one row per match, all of them stored by one submit into the stage,
+// group and round picked below the rows.
 
-function matchBody() {
-    for (const key of ['team-a', 'team-b', 'stage', 'group', 'round']) {
-        const p = pickers[key];
-        if (!p.value) {
-            const el = p.customEl ?? p.btn;
-            shakeEl(el);
-            el.focus();
-            return null;
-        }
-    }
-    const tournament_id = matchTournamentId();
-    if (tournament_id === null) {
-        toast('Pick a tournament for this match.');
-        shakeEl($('match-tournament'));
-        return null;
-    }
-    const score_a = intOrNull('match-score-a', 'Score A');
-    const score_b = intOrNull('match-score-b', 'Score B');
-    const stage_number = intOrNull('match-stage-number', 'Stage number');
-    if ([score_a, score_b, stage_number].includes(undefined)) return null;
-    return {
-        id: 0,
-        tournament_id,
-        team_a: pickers['team-a'].value,
-        team_b: pickers['team-b'].value,
-        logo_a: teamLogos.get(pickers['team-a'].value) || '',
-        logo_b: teamLogos.get(pickers['team-b'].value) || '',
-        score_a,
-        score_b,
-        toornament_id: textOrNull('match-toornament'),
-        stage_type: textOrNull('match-stage-type'),
-        stage_number,
-        stage_name: pickers.stage.value,
-        group_name: pickers.group.value,
-        round_name: pickers.round.value,
+const matchRows = [];
+
+function addMatchRow({focus = false} = {}) {
+    const team = side => {
+        const picker = makePicker({ariaLabel: `Team ${side}`, render: teamRender(`Team ${side}`)});
+        picker.el.classList.add(`admin-match-${side.toLowerCase()}`);
+        picker.fill(teamNames, teamsEmpty);
+        return picker;
     };
+    const score = side => {
+        const input = makeEl('input', {
+            type: 'number',
+            min: '0',
+            className: `form-control admin-match-score admin-match-score-${side.toLowerCase()}`,
+        });
+        input.setAttribute('aria-label', `Score ${side} (final)`);
+        return input;
+    };
+    const row = {
+        el: makeEl('div', {className: 'admin-match-row'}),
+        a: team('A'),
+        b: team('B'),
+        scoreA: score('A'),
+        scoreB: score('B'),
+        toornament: makeEl('input', {
+            type: 'text',
+            className: 'form-control form-control-sm admin-match-toornament',
+            placeholder: 'Toornament id (optional)',
+        }),
+        remove: makeEl('button', {type: 'button', className: 'btn-close admin-match-remove'}),
+    };
+    row.toornament.setAttribute('aria-label', 'Toornament id');
+    row.remove.setAttribute('aria-label', 'Remove match');
+    row.remove.addEventListener('click', () => removeMatchRow(row));
+    row.el.append(
+        row.a.el, row.scoreA,
+        makeEl('span', {className: 'admin-match-sep', textContent: ':'}),
+        row.scoreB, row.b.el, row.remove, row.toornament,
+    );
+    $('match-rows').append(row.el);
+    matchRows.push(row);
+    updateMatchRows();
+    if (focus) row.a.btn.focus();
 }
 
-async function submitMatch(btn) {
-    const body = matchBody();
+function dropMatchRow(row) {
+    row.a.destroy();
+    row.b.destroy();
+    row.el.remove();
+    matchRows.splice(matchRows.indexOf(row), 1);
+}
+
+function removeMatchRow(row) {
+    const at = matchRows.indexOf(row);
+    dropMatchRow(row);
+    updateMatchRows();
+    (matchRows[at] ?? matchRows.at(-1)).a.btn.focus();
+}
+
+// The last row stays: a lone row has no remove button (and no column for it, see
+// .admin-match-rows-single), and the submit button says how many matches it is about
+// to store.
+function updateMatchRows() {
+    const n = matchRows.length;
+    $('match-rows').classList.toggle('admin-match-rows-single', n === 1);
+    $('match-submit').textContent = n === 1 ? 'Add match' : `Add ${n} matches`;
+}
+
+function resetMatchForm() {
+    while (matchRows.length) dropMatchRow(matchRows[0]);
+    addMatchRow();
+    clearSection();
+}
+
+// The body of the submit, one entry per row, or null when something is missing: the
+// first field at fault is shaken and focused, and nothing is sent.
+function matchBodies() {
+    const reject = (el, msg) => {
+        if (msg) toast(msg);
+        shakeEl(el);
+        el.focus();
+        return null;
+    };
+    const tournament_id = matchTournamentId();
+    if (tournament_id === null) return reject($('match-tournament'), 'Pick a tournament for these matches.');
+    const rows = [];
+    for (const row of matchRows) {
+        for (const picker of [row.a, row.b]) {
+            if (!picker.value) return reject(picker.btn);
+        }
+        if (row.a.value === row.b.value) return reject(row.b.btn, 'Team A and Team B must differ.');
+        const score_a = intOrNull(row.scoreA, 'Score A');
+        if (score_a === undefined) return null;
+        const score_b = intOrNull(row.scoreB, 'Score B');
+        if (score_b === undefined) return null;
+        rows.push({
+            team_a: row.a.value,
+            team_b: row.b.value,
+            logo_a: teamLogos.get(row.a.value) || '',
+            logo_b: teamLogos.get(row.b.value) || '',
+            score_a,
+            score_b,
+            toornament_id: row.toornament.value.trim() || null,
+        });
+    }
+    // The group may stay empty, see sectionPickers.
+    for (const key of ['stage', 'round']) {
+        if (!sectionPickers[key].value) return reject(sectionPickers[key].btn);
+    }
+    const stage_number = intOrNull($('match-stage-number'), 'Stage number');
+    if (stage_number === undefined) return null;
+    const section = {
+        stage_type: textOrNull('match-stage-type'),
+        stage_number,
+        stage_name: sectionPickers.stage.value,
+        group_name: sectionPickers.group.value,
+        round_name: sectionPickers.round.value,
+    };
+    return rows.map(row => ({id: 0, tournament_id, ...row, ...section}));
+}
+
+// The server stores the rows all or nothing, so a failed submit leaves the form as it
+// was filled, to be sent again.
+async function submitMatches(btn) {
+    const body = matchBodies();
     if (!body) return;
+    const one = body.length === 1;
     btn.disabled = true;
     try {
         await api('/api/match', {method: 'POST', body});
-        toast('Match added.', true);
-        pickers['team-a'].clear();
-        pickers['team-b'].clear();
-        for (const key of ['stage', 'group', 'round']) {
-            pickers[key].reset();
-        }
-        for (const id of ['match-score-a', 'match-score-b', 'match-stage-number', 'match-stage-type']) {
-            $(id).value = '';
-        }
-        pickers['team-a'].btn.focus();
     } catch (e) {
-        report(e, 'Match could not be added', true);
+        report(e, one ? 'Match could not be added' : 'Matches could not be added', true);
+        btn.disabled = false;
+        return;
+    }
+    resetMatchForm();
+    // A stage, group or round these matches created joins the lists. The reload goes
+    // before the confirmation: a server that is refreshing answers it with a toast of
+    // its own, which must not take the confirmation's place.
+    try {
+        await loadTournamentData();
     } finally {
         btn.disabled = false;
     }
+    toast(one ? 'Match added.' : `${body.length} matches added.`, true);
+    matchRows[0].a.btn.focus();
+}
+
+// Teams and sections are a tournament's own, so nothing picked survives a switch.
+function switchMatchTournament() {
+    for (const row of matchRows) {
+        row.a.clear();
+        row.b.clear();
+    }
+    clearSection();
+    showTournamentData([]); // the old tournament's lists go now, not when the new ones arrive
+    loadTournamentData();
 }
 
 // ============== Init ==============
 
 $('tournament-submit').addEventListener('click', () => submitTournament($('tournament-submit')));
-$('match-submit').addEventListener('click', () => submitMatch($('match-submit')));
+$('match-submit').addEventListener('click', () => submitMatches($('match-submit')));
+$('match-add-row').addEventListener('click', () => addMatchRow({focus: true}));
 $('login-submit').addEventListener('click', () => submitLogin($('login-submit')));
-$('match-tournament').addEventListener('change', loadTournamentData);
+$('match-tournament').addEventListener('change', switchMatchTournament);
 $('picks-tournament').addEventListener('change', loadPickCounts);
 $('picks-submit').addEventListener('click', () => submitPickCounts($('picks-submit')));
 $('refresh-tournament').addEventListener('change', showRefreshInterval);
@@ -667,4 +858,5 @@ $('release-name').addEventListener('keydown', e => {
     if (e.key === 'Enter') submitRelease($('release-submit'));
 });
 
+addMatchRow();
 render();

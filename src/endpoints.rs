@@ -209,51 +209,51 @@ fn show_day_names(match_: &mut Match) {
 }
 
 /// Store a manual match. Teams, stage, group and round are referenced by name and
-/// created (without a ToornamentId) when the tournament doesn't have them yet.
-async fn store_match(conn: &mut SqliteConnection, match_: Match) -> sqlx::Result<()> {
+/// created (without a ToornamentId) when the tournament doesn't have them yet. Runs on
+/// the caller's transaction, see `store_matches`.
+async fn store_match(tx: &mut SqliteConnection, match_: Match) -> sqlx::Result<()> {
     let tournament_id = match_.tournament_id as i64;
-    let mut tx = conn.begin().await?;
 
     let (name_a, name_b) = (match_.team_a.trim(), match_.team_b.trim());
-    let team_a = match get_team_id(&mut tx, tournament_id, name_a).await? {
+    let team_a = match get_team_id(&mut *tx, tournament_id, name_a).await? {
         Some(id) => id,
-        None => add_team(&mut tx, tournament_id, name_a, &match_.logo_a).await?,
+        None => add_team(&mut *tx, tournament_id, name_a, &match_.logo_a).await?,
     };
-    let team_b = match get_team_id(&mut tx, tournament_id, name_b).await? {
+    let team_b = match get_team_id(&mut *tx, tournament_id, name_b).await? {
         Some(id) => id,
-        None => add_team(&mut tx, tournament_id, name_b, &match_.logo_b).await?,
+        None => add_team(&mut *tx, tournament_id, name_b, &match_.logo_b).await?,
     };
 
     let (mut group_id, mut round_id) = (None, None);
     if !match_.stage_name.is_empty() {
-        let stage_id = match get_stage_id(&mut tx, tournament_id, &match_.stage_name).await? {
+        let stage_id = match get_stage_id(&mut *tx, tournament_id, &match_.stage_name).await? {
             Some(id) => id,
             None => {
                 let kind = match_.stage_type.as_deref().unwrap_or("custom");
-                add_stage(&mut tx, tournament_id, &match_.stage_name, kind).await?
+                add_stage(&mut *tx, tournament_id, &match_.stage_name, kind).await?
             }
         };
-        let group = match get_group_id(&mut tx, stage_id, &match_.group_name).await? {
+        let group = match get_group_id(&mut *tx, stage_id, &match_.group_name).await? {
             Some(id) => id,
-            None => add_group(&mut tx, stage_id, &match_.group_name).await?,
+            None => add_group(&mut *tx, stage_id, &match_.group_name).await?,
         };
         group_id = Some(group);
 
         if !match_.round_name.is_empty() {
             // The site shows league/swiss "Round N" as "Day N"; accept either spelling.
-            let mut round = get_round_id(&mut tx, group, &match_.round_name).await?;
+            let mut round = get_round_id(&mut *tx, group, &match_.round_name).await?;
             if let (None, Some(rest)) = (round, match_.round_name.strip_prefix("Day")) {
-                round = get_round_id(&mut tx, group, &format!("Round{rest}")).await?;
+                round = get_round_id(&mut *tx, group, &format!("Round{rest}")).await?;
             }
             round_id = Some(match round {
                 Some(id) => id,
-                None => add_round(&mut tx, group, &match_.round_name).await?,
+                None => add_round(&mut *tx, group, &match_.round_name).await?,
             });
         }
     }
 
     matches::add_match(
-        &mut tx,
+        &mut *tx,
         tournament_id,
         group_id,
         round_id,
@@ -261,20 +261,33 @@ async fn store_match(conn: &mut SqliteConnection, match_: Match) -> sqlx::Result
         team_b,
         match_,
     )
-    .await?;
+    .await
+}
+
+/// Store the manual matches of one admin submit, all of them or none: a matchday entered
+/// in one go must not end up half stored when one of its matches is refused.
+async fn store_matches(conn: &mut SqliteConnection, matches: Vec<Match>) -> sqlx::Result<()> {
+    let mut tx = conn.begin().await?;
+    for match_ in matches {
+        store_match(&mut tx, match_).await?;
+    }
     tx.commit().await
 }
 
 pub async fn add_match(
     conn: Arc<Mutex<SqliteConnection>>,
     auth: String,
-    match_: Match,
+    matches: Vec<Match>,
 ) -> Result<impl warp::Reply, warp::Rejection> {
     let mut conn_lock = conn.lock().await;
 
     verify_admin(&mut conn_lock, auth.clone()).await?;
 
-    store_match(&mut conn_lock, match_)
+    if matches.is_empty() {
+        return Err(warp::reject::custom(BadRequest));
+    }
+
+    store_matches(&mut conn_lock, matches)
         .await
         .map_err(|_| warp::reject::custom(InternalError))?;
 
@@ -925,5 +938,99 @@ mod tests {
         assert_eq!(rows(&db, "sessions", "bob").await, 1);
         assert!(!submit_name(&db, "bob").await);
         assert_eq!(rows(&db, "users", "bob").await, 1);
+    }
+
+    /// A database holding tournament 1 and nothing else.
+    async fn tournament_db() -> Arc<Mutex<SqliteConnection>> {
+        let db = db().await;
+        sqlx::query("INSERT INTO tournaments (TournamentID, Name) VALUES (1, 'Winter')")
+            .execute(&mut *db.lock().await)
+            .await
+            .unwrap();
+        db
+    }
+
+    /// A match the way the admin panel sends a seeding week's: a stage and a round, no group.
+    fn seeding(tournament_id: u64, team_a: &str, team_b: &str) -> Match {
+        Match {
+            id: 0,
+            tournament_id,
+            team_a: team_a.into(),
+            team_b: team_b.into(),
+            logo_a: String::new(),
+            logo_b: String::new(),
+            score_a: Some(3),
+            score_b: Some(1),
+            toornament_id: None,
+            stage_type: None,
+            stage_number: None,
+            stage_name: "Zweite Liga".into(),
+            group_name: String::new(),
+            round_name: "Seedingwoche".into(),
+        }
+    }
+
+    async fn count(db: &Arc<Mutex<SqliteConnection>>, table: &str) -> i64 {
+        sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+            .fetch_one(&mut *db.lock().await)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_batch_shares_one_stage_group_and_round() {
+        let db = tournament_db().await;
+
+        store_matches(
+            &mut *db.lock().await,
+            vec![seeding(1, "A", "B"), seeding(1, "C", "D")],
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(count(&db, "matches").await, 2);
+        assert_eq!(count(&db, "teams").await, 4);
+        assert_eq!(count(&db, "stages").await, 1);
+        assert_eq!(count(&db, "rounds").await, 1);
+        // The one group is the nameless one a match without a group sits in.
+        let groups: Vec<String> = sqlx::query_scalar("SELECT Name FROM groups")
+            .fetch_all(&mut *db.lock().await)
+            .await
+            .unwrap();
+        assert_eq!(groups, vec![String::new()]);
+    }
+
+    #[tokio::test]
+    async fn a_failing_match_stores_nothing_of_its_batch() {
+        let db = tournament_db().await;
+
+        // Tournament 999 does not exist, so its teams break the foreign key.
+        let stored = store_matches(
+            &mut *db.lock().await,
+            vec![seeding(1, "A", "B"), seeding(999, "C", "D")],
+        )
+        .await;
+
+        assert!(stored.is_err());
+        assert_eq!(count(&db, "matches").await, 0);
+        assert_eq!(count(&db, "teams").await, 0);
+        assert_eq!(count(&db, "stages").await, 0);
+    }
+
+    #[tokio::test]
+    async fn an_empty_batch_is_a_bad_request() {
+        let db = tournament_db().await;
+        let token = sign_up(&db, "admin").await;
+        sqlx::query("UPDATE users SET Admin = 1 WHERE Name = 'admin'")
+            .execute(&mut *db.lock().await)
+            .await
+            .unwrap();
+
+        let rejection = add_match(db.clone(), format!("Bearer {token}"), Vec::new())
+            .await
+            .err()
+            .expect("an empty batch must be rejected");
+
+        assert!(rejection.find::<BadRequest>().is_some(), "{rejection:?}");
     }
 }
