@@ -23,7 +23,8 @@ Vanilla HTML/CSS/JS, **no build step**. Files are served as-is.
   prepending an entry); the same script also runs on tournament.html and toasts the newest one once per change of
   the list (content fingerprint under `ups_incidents_seen`)
 - `admin.html` / `admin.js` — admin panel: add tournaments and matches (one row per match, any number of them
-  stored by one submit into the stage, optional group and round picked under the rows; every picker is a button
+  stored by one submit into the stage, optional group and round picked under the rows; a row's FF toggle under a
+  score stores that side's forfeit, -1 for it and 0 for the other, in place of the scores; every picker is a button
   over a search box that narrows its entries as you type, and stage, group and round also take a typed name that
   is no entry yet), set each league stage's pick count
   and whether its groups stay predictable after their first result, each tournament's refresh interval,

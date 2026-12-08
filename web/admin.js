@@ -701,12 +701,30 @@ function addMatchRow({focus = false} = {}) {
         input.setAttribute('aria-label', `Score ${side} (final)`);
         return input;
     };
+    const forfeit = side => {
+        const btn = makeEl('button', {
+            type: 'button',
+            className: `btn btn-sm btn-outline-secondary admin-match-ff admin-match-ff-${side.toLowerCase()}`,
+            textContent: 'FF',
+            title: `Team ${side} forfeited`,
+        });
+        btn.setAttribute('aria-label', `Team ${side} forfeited`);
+        btn.setAttribute('aria-pressed', 'false');
+        btn.addEventListener('click', () => {
+            const key = side.toLowerCase();
+            setForfeit(row, row.forfeit === key ? null : key);
+        });
+        return btn;
+    };
     const row = {
         el: makeEl('div', {className: 'admin-match-row'}),
         a: team('A'),
         b: team('B'),
         scoreA: score('A'),
         scoreB: score('B'),
+        ffA: forfeit('A'),
+        ffB: forfeit('B'),
+        forfeit: null, // 'a' or 'b': the side that forfeited, see setForfeit
         toornament: makeEl('input', {
             type: 'text',
             className: 'form-control form-control-sm admin-match-toornament',
@@ -720,12 +738,25 @@ function addMatchRow({focus = false} = {}) {
     row.el.append(
         row.a.el, row.scoreA,
         makeEl('span', {className: 'admin-match-sep', textContent: ':'}),
-        row.scoreB, row.b.el, row.remove, row.toornament,
+        row.scoreB, row.b.el, row.toornament, row.ffA, row.ffB, row.remove,
     );
     $('match-rows').append(row.el);
     matchRows.push(row);
     updateMatchRows();
     if (focus) row.a.btn.focus();
+}
+
+// A forfeit is a result without a map score: the server stores -1 for the side that
+// forfeited and 0 for the other, and the site shows it as FF:W. The row shows the same
+// in place of its scores, which can't be typed while one side has forfeited.
+function setForfeit(row, side) {
+    row.forfeit = side;
+    for (const [key, input, btn] of [['a', row.scoreA, row.ffA], ['b', row.scoreB, row.ffB]]) {
+        btn.setAttribute('aria-pressed', String(side === key)); // also what styles it
+        input.disabled = side !== null;
+        input.placeholder = side === null ? '' : side === key ? 'FF' : 'W';
+        if (side !== null) input.value = '';
+    }
 }
 
 function dropMatchRow(row) {
@@ -774,10 +805,16 @@ function matchBodies() {
             if (!picker.value) return reject(picker.btn);
         }
         if (row.a.value === row.b.value) return reject(row.b.btn, 'Team A and Team B must differ.');
-        const score_a = intOrNull(row.scoreA, 'Score A');
-        if (score_a === undefined) return null;
-        const score_b = intOrNull(row.scoreB, 'Score B');
-        if (score_b === undefined) return null;
+        let score_a, score_b;
+        if (row.forfeit) {
+            score_a = row.forfeit === 'a' ? -1 : 0;
+            score_b = row.forfeit === 'b' ? -1 : 0;
+        } else {
+            score_a = intOrNull(row.scoreA, 'Score A');
+            if (score_a === undefined) return null;
+            score_b = intOrNull(row.scoreB, 'Score B');
+            if (score_b === undefined) return null;
+        }
         rows.push({
             team_a: row.a.value,
             team_b: row.b.value,

@@ -656,13 +656,14 @@ th[aria-sort="descending"] .sort-btn::after {
 }
 
 /* Admin: one match of the form — team, score, score, team and its remove button on a
-   line, the optional toornament id under it. */
+   line; under it the optional toornament id, and under each score the toggle that
+   marks that side's forfeit. */
 .admin-match-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 3.75rem auto 3.75rem minmax(0, 1fr) auto;
     grid-template-areas:
-        "a sa sep sb b x"
-        "t t  t   t  t .";
+        "a sa  sep sb  b x"
+        "t ffa .   ffb . .";
     align-items: center;
     gap: 0.375rem 0.5rem;
     margin-bottom: 0.75rem;
@@ -675,6 +676,19 @@ th[aria-sort="descending"] .sort-btn::after {
 .admin-match-sep { grid-area: sep; }
 .admin-match-remove { grid-area: x; }
 .admin-match-toornament { grid-area: t; }
+.admin-match-ff-a { grid-area: ffa; }
+.admin-match-ff-b { grid-area: ffb; }
+
+.admin-match-ff {
+    padding-inline: 0;
+}
+
+/* The side that forfeited has to stand out from the one that didn't at a glance. */
+.admin-match-ff[aria-pressed="true"] {
+    background: var(--bs-body-color);
+    border-color: var(--bs-body-color);
+    color: var(--bs-body-bg);
+}
 
 .admin-match-score {
     padding-inline: 0.375rem;
@@ -689,27 +703,29 @@ th[aria-sort="descending"] .sort-btn::after {
 .admin-match-rows-single .admin-match-row {
     grid-template-columns: minmax(0, 1fr) 3.75rem auto 3.75rem minmax(0, 1fr);
     grid-template-areas:
-        "a sa sep sb b"
-        "t t  t   t  t";
+        "a sa  sep sb  b"
+        "t ffa .   ffb .";
 }
 
 @media (max-width: 575.98px) {
     .admin-match-row {
         grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
         grid-template-areas:
-            "a  a   a  x"
-            "b  b   b  ."
-            "sa sep sb ."
-            "t  t   t  .";
+            "a   a   a   x"
+            "b   b   b   ."
+            "sa  sep sb  ."
+            "ffa .   ffb ."
+            "t   t   t   .";
     }
 
     .admin-match-rows-single .admin-match-row {
         grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
         grid-template-areas:
-            "a  a   a"
-            "b  b   b"
-            "sa sep sb"
-            "t  t   t";
+            "a   a   a"
+            "b   b   b"
+            "sa  sep sb"
+            "ffa .   ffb"
+            "t   t   t";
     }
 }
 
