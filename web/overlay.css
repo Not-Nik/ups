@@ -1148,9 +1148,14 @@ body.scene-maps.scene-exit .team-right {
     flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 1.6vw;
+    /* A portrait tile's width, the height every tile's art shares, and the gap
+       between tiles: the current tile's width is worked out from all three below. */
+    --map-w: clamp(calc(130 * var(--u)), 14vw, calc(200 * var(--u)));
+    --map-art-h: calc(var(--map-w) * 1.5);
+    --map-gap: 1.6vw;
+    gap: var(--map-gap);
     /* A wrapped row also clears the ban badges hanging under the row above (.map-bans). */
-    row-gap: calc(1.6vw + 66 * var(--u));
+    row-gap: calc(var(--map-gap) + 66 * var(--u));
 }
 
 /* Fade/rise the timeline in once the banners have started settling. */
@@ -1340,13 +1345,38 @@ body.scene-maps.anim-ready .maps-track .map-card {
                 box-shadow .4s ease;
 }
 
-/* Maps scene tiles are portrait so the whole pool fits in a row under the scoreboard. */
+/* Maps scene tiles are portrait so the whole pool fits in a row under the scoreboard.
+   The art's height is fixed rather than derived from the width (aspect-ratio), so a
+   tile changing width keeps the row's height. */
 .maps-track .map-tile {
-    width: clamp(calc(130 * var(--u)), 14vw, calc(200 * var(--u)));
+    width: var(--map-w);
 }
 
 .maps-track .map-art {
-    aspect-ratio: 3 / 4.5;
+    aspect-ratio: auto;
+    height: var(--map-art-h);
+}
+
+/* One tile is always landscape, the current map (map-current, set by overlay.js):
+   the upcoming one, or the last one while none is left to play. It takes the
+   screenshot's own 16:9 at the row's height, so that map shows whole. A long pool
+   narrows it to what the row has left beside the portrait tiles (92vw inside
+   .maps-screen's padding, less 4u so rounding can't wrap the row; --map-n is the
+   tile count, set by overlay.js), down to a square; past that the row wraps, as it
+   would have anyway. */
+.maps-track .map-current {
+    width: clamp(
+        var(--map-art-h),
+        92vw - 4 * var(--u) - (var(--map-n, 1) - 1) * (var(--map-w) + var(--map-gap)),
+        var(--map-art-h) * 16 / 9
+    );
+}
+
+/* A tile widens or narrows as the current map moves on, and the centred row
+   re-flows around it frame by frame (same timing as the card's lift above and the
+   FLIP move in overlay.js, which keeps this transition running on the tiles it moves). */
+body.scene-maps.anim-ready .maps-track .map-tile {
+    transition: width .4s cubic-bezier(.4, 0, .2, 1);
 }
 
 /* Big-view strip tiles are smaller. */

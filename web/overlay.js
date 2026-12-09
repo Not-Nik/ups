@@ -542,7 +542,7 @@ async function initOverlay() {
         if (intro) playBanIntro(b.badge);
     };
 
-    function updateTrackTile(entry, slot, kind, mpColor, animate) {
+    function updateTrackTile(entry, slot, kind, current, mpColor, animate) {
         const {tile, art, img, nameEl} = entry;
         if (slot.map !== entry.mapKey) {
             entry.mapKey = slot.map;
@@ -586,6 +586,7 @@ async function initOverlay() {
 
         tile.classList.remove('map-played', 'map-upcoming', 'map-later', 'map-matchpoint');
         tile.classList.add(`map-${kind}`);
+        tile.classList.toggle('map-current', current);
         if (mpColor) {
             tile.classList.add('map-matchpoint');
             tile.style.setProperty('--mp-color', mpColor);
@@ -609,6 +610,10 @@ async function initOverlay() {
         }
         const placeholder = track.querySelector('.maps-empty');
         if (placeholder) placeholder.remove();
+        // One tile is always landscape: the current map (the upcoming one, or the last
+        // one while none is left to play). It sizes itself to the room the others leave.
+        track.style.setProperty('--map-n', maps.length);
+        const current = latestMapIndex(maps);
 
         const first = animate ? trackTiles.map(e => e.tile.getBoundingClientRect()) : null;
 
@@ -625,7 +630,7 @@ async function initOverlay() {
             const mpColor = (kind === 'upcoming' && mpoint.length)
                 ? (mpoint.length === 2 ? '#ffcf3f' : (teamColor(mpoint[0]) || '#ffcf3f'))
                 : null;
-            updateTrackTile(entry, slot, kind, mpColor, animate);
+            updateTrackTile(entry, slot, kind, i === current, mpColor, animate);
         });
         while (trackTiles.length > maps.length) trackTiles.pop().tile.remove();
 
@@ -636,7 +641,12 @@ async function initOverlay() {
         // getBoundingClientRect (First, captured above), let the new tile re-flow the row
         // (Last), invert each mover to its old offset with the transition off, force one
         // reflow to commit that, then transition the offset away (Play). The move runs on
-        // the outer wrapper so it composes with the inner card's kind scale.
+        // the outer wrapper so it composes with the inner card's kind scale. A tile whose
+        // width is changing in the same pass (the current map moved on) is still at its
+        // old width when measured here, the CSS width transition having just started, so
+        // the inline transition keeps `width` in both steps: dropping it would snap the
+        // width and leave the inverted offset measured against a layout that's gone.
+        const widthMove = 'width .4s cubic-bezier(.4, 0, .2, 1)';
         const movers = [];
         trackTiles.forEach((e, i) => {
             if (!first[i]) return; // created this pass — gets the entrance instead
@@ -644,14 +654,14 @@ async function initOverlay() {
             const dx = first[i].left - now.left;
             const dy = first[i].top - now.top;
             if (!dx && !dy) return;
-            e.tile.style.transition = 'none';
+            e.tile.style.transition = widthMove;
             e.tile.style.transform = `translate(${dx}px, ${dy}px)`;
             movers.push(e.tile);
         });
         if (movers.length) {
             void document.body.offsetWidth; // commit the inverted (old) positions
             movers.forEach(tile => {
-                tile.style.transition = 'transform .4s cubic-bezier(.4, 0, .2, 1)';
+                tile.style.transition = `transform .4s cubic-bezier(.4, 0, .2, 1), ${widthMove}`;
                 tile.style.transform = '';
             });
         }
