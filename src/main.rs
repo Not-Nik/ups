@@ -13,6 +13,7 @@ mod matches;
 mod migrate;
 mod predictions;
 mod structures;
+mod tls;
 
 use crate::error::*;
 use crate::structures::{Bracket, Matches, ProxyQuery};
@@ -23,8 +24,9 @@ use nonzero_ext::nonzero;
 use serde_derive::Serialize;
 use sqlx::{Connection, Executor, SqliteConnection};
 use std::convert::Infallible;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use warp::{Filter, Rejection, Reply};
 
@@ -77,19 +79,25 @@ type IpRateLimiter = RateLimiter<IpAddr, DefaultKeyedStateStore<IpAddr>, Default
 fn with_rate_limit(
     limiter: Arc<IpRateLimiter>,
 ) -> impl Filter<Extract = (), Error = Rejection> + Clone {
+    // The HTTPS listener accepts its connections itself, so there the address is in
+    // the request's extensions and warp has none.
     warp::addr::remote()
-        .and_then(move |addr: Option<std::net::SocketAddr>| {
-            let limiter = limiter.clone();
-            async move {
-                let ip = addr
-                    .map(|a| a.ip())
-                    .ok_or_else(|| warp::reject::custom(error::InternalError))?;
-                match limiter.check_key(&ip) {
-                    Ok(_) => Ok(()),
-                    Err(_) => Err(warp::reject::custom(error::RateLimited)),
+        .and(warp::ext::optional::<tls::PeerAddr>())
+        .and_then(
+            move |addr: Option<SocketAddr>, peer: Option<tls::PeerAddr>| {
+                let limiter = limiter.clone();
+                async move {
+                    let ip = addr
+                        .or(peer.map(|peer| peer.0))
+                        .map(|a| a.ip())
+                        .ok_or_else(|| warp::reject::custom(error::InternalError))?;
+                    match limiter.check_key(&ip) {
+                        Ok(_) => Ok(()),
+                        Err(_) => Err(warp::reject::custom(error::RateLimited)),
+                    }
                 }
-            }
-        })
+            },
+        )
         .untuple_one()
 }
 
@@ -341,11 +349,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .or(warp::fs::dir("web"))
         .boxed();
 
-    let https_server = warp::serve(routes.recover(handle_rejection))
-        .tls()
-        .cert_path("certs/fullchain.pem")
-        .key_path("certs/privkey.pem")
-        .run(([0, 0, 0, 0], 443));
+    let tls_config = tls::server_config("certs/fullchain.pem", "certs/privkey.pem")?;
+    let https_listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], 443))).await?;
+    let https_server = tls::serve(
+        https_listener,
+        Arc::new(tls_config),
+        warp::service(routes.recover(handle_rejection)),
+    );
 
     // HTTP server: redirects all requests to HTTPS
     let redirect = warp::any()
@@ -379,6 +389,33 @@ mod tests {
     fn redirect_keeps_host_and_path() {
         let uri = https_redirect(Some(&authority("pulow.cc")), "/me.html?x=1").unwrap();
         assert_eq!(uri, "https://pulow.cc/me.html?x=1");
+    }
+
+    /// One request a minute, so that a second one from the same address is refused.
+    fn one_a_minute() -> impl Filter<Extract = (impl Reply,), Error = Infallible> + Clone {
+        let limiter = Arc::new(RateLimiter::keyed(Quota::per_minute(nonzero!(1u32))));
+        with_rate_limit(limiter)
+            .map(warp::reply)
+            .recover(handle_rejection)
+    }
+
+    #[tokio::test]
+    async fn rate_limit_is_keyed_by_the_address_of_a_tls_connection() {
+        let filter = one_a_minute();
+        let from = |ip: [u8; 4]| warp::test::request().extension(tls::PeerAddr((ip, 5000).into()));
+
+        assert_eq!(from([192, 0, 2, 1]).reply(&filter).await.status(), 200);
+        assert_eq!(from([192, 0, 2, 1]).reply(&filter).await.status(), 429);
+        assert_eq!(from([192, 0, 2, 2]).reply(&filter).await.status(), 200);
+    }
+
+    #[tokio::test]
+    async fn rate_limit_still_reads_the_address_warp_knows() {
+        let filter = one_a_minute();
+        let request = || warp::test::request().remote_addr(([192, 0, 2, 1], 5000).into());
+
+        assert_eq!(request().reply(&filter).await.status(), 200);
+        assert_eq!(request().reply(&filter).await.status(), 429);
     }
 
     #[test]
