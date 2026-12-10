@@ -7,7 +7,7 @@ use crate::account::{
     create_account, create_session, delete_account, delete_session, exists_account, is_admin,
     login_account, release_account, set_password, take_over_account, touch_account, verify_session,
 };
-use crate::error::{AccessDenied, AccountExists, BadRequest, InternalError};
+use crate::error::{AccessDenied, AccountExists, BadRequest, InternalError, NotAdmin};
 use crate::image_cache::{Image, SharedImageCache};
 use crate::loader::{Refresher, BRACKET_TYPES};
 use crate::matches::{
@@ -35,17 +35,17 @@ async fn verify_admin(
 ) -> Result<(), warp::Rejection> {
     let name = verify_session(conn, auth.strip_prefix("Bearer ").ok_or(BadRequest)?)
         .await
-        .map_err(|_| warp::reject::not_found())?;
+        .map_err(|_| warp::reject::custom(NotAdmin))?;
 
     let Some(name) = name else {
-        Err(warp::reject::not_found())?
+        Err(warp::reject::custom(NotAdmin))?
     };
 
     if !is_admin(conn, &name)
         .await
-        .map_err(|_| warp::reject::not_found())?
+        .map_err(|_| warp::reject::custom(NotAdmin))?
     {
-        Err(warp::reject::not_found())?
+        Err(warp::reject::custom(NotAdmin))?
     } else {
         Ok(())
     }
@@ -1216,7 +1216,7 @@ mod tests {
             .await
             .err()
             .expect("a non-admin must be rejected");
-        assert!(refused.is_not_found(), "{refused:?}");
+        assert!(refused.find::<NotAdmin>().is_some(), "{refused:?}");
         assert_eq!(score_of(&db, 1).await, (Some(3), Some(1)));
 
         assert!(set_match_scores(db.clone(), format!("Bearer {admin}"), batch())

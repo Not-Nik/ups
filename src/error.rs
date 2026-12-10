@@ -16,6 +16,14 @@ impl warp::reject::Reject for BadRequest {}
 pub struct AccessDenied;
 impl warp::reject::Reject for AccessDenied {}
 
+/// An admin route asked for by anyone but an admin, answered like a route that does
+/// not exist. A rejection of its own rather than `warp::reject::not_found()`: that one is
+/// replaced by whatever another route rejects the same request with, such as the static
+/// files refusing a POST for its method.
+#[derive(Debug)]
+pub struct NotAdmin;
+impl warp::reject::Reject for NotAdmin {}
+
 #[derive(Debug)]
 pub struct AccountExists;
 impl warp::reject::Reject for AccountExists {}

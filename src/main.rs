@@ -39,7 +39,7 @@ async fn handle_rejection(err: Rejection) -> Result<impl Reply, Infallible> {
     let code;
     let message;
 
-    if err.is_not_found() {
+    if err.is_not_found() || err.find::<NotAdmin>().is_some() {
         code = warp::http::StatusCode::NOT_FOUND;
         return Ok(warp::reply::with_status(
             warp::reply::html(std::fs::read_to_string("web/404.html").unwrap_or("404".into()))
@@ -425,6 +425,39 @@ mod tests {
 
         assert_eq!(request().reply(&filter).await.status(), 200);
         assert_eq!(request().reply(&filter).await.status(), 429);
+    }
+
+    /// An admin route the way main() chains it: behind it sit the static files, which
+    /// refuse a POST for its method, and that refusal outranks a plain "not found".
+    #[tokio::test]
+    async fn a_non_admin_gets_the_404_page_from_an_admin_route() {
+        let mut conn = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql(include_str!("init.sql"))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        let db = Arc::new(Mutex::new(conn));
+        let conn = warp::any().map(move || db.clone());
+        let routes = warp::path!("api" / "tournament")
+            .and(warp::post())
+            .and(conn)
+            .and(warp::header("Authorization"))
+            .and(warp::body::json())
+            .and_then(endpoints::tournament)
+            .or(warp::fs::dir("web"))
+            .recover(handle_rejection);
+
+        let response = warp::test::request()
+            .method("POST")
+            .path("/api/tournament")
+            .header("Authorization", "Bearer not-a-session")
+            .json(&serde_json::json!({"tournament_id": 0, "name": "Cup"}))
+            .reply(&routes)
+            .await;
+
+        assert_eq!(response.status(), warp::http::StatusCode::NOT_FOUND);
+        // The page, not an { err } body: that is what admin.js reads "not an admin" from.
+        assert!(serde_json::from_slice::<serde_json::Value>(response.body()).is_err());
     }
 
     #[test]
