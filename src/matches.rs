@@ -250,6 +250,22 @@ pub async fn add_match(
     Ok(())
 }
 
+/// Whether a match with that id existed.
+pub async fn set_match_score(
+    conn: &mut SqliteConnection,
+    match_id: i64,
+    score_a: Option<i64>,
+    score_b: Option<i64>,
+) -> sqlx::Result<bool> {
+    let result = sqlx::query("UPDATE matches SET ScoreA = ?, ScoreB = ? WHERE MatchID = ?")
+        .bind(score_a)
+        .bind(score_b)
+        .bind(match_id)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
 pub async fn get_bracket_nodes(
     conn: &mut MutexGuard<'_, SqliteConnection>,
     tournament_id: u32,

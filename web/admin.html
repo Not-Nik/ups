@@ -100,8 +100,8 @@
                     </div>
                 </div>
             </div>
-            <div class="col-lg-7">
-                <div class="card border-0 shadow-sm h-100">
+            <div class="col-lg-7 d-flex flex-column gap-4">
+                <div class="card border-0 shadow-sm flex-grow-1">
                     <div class="card-body p-4">
                         <h2 class="h5 fw-bold">New matches</h2>
                         <div class="mb-3">
@@ -142,6 +142,24 @@
                             </div>
                         </div>
                         <button id="match-submit" class="btn btn-primary w-100">Add match</button>
+                    </div>
+                </div>
+                <div class="card border-0 shadow-sm">
+                    <div class="card-body p-4">
+                        <h2 class="h5 fw-bold">Edit scores</h2>
+                        <p class="text-secondary small mb-3">Set, change or clear the result of a stored match. Toornament overwrites the score of a synced match once it has one.</p>
+                        <div class="mb-3">
+                            <label for="edit-tournament" class="form-label">Tournament</label>
+                            <select id="edit-tournament" class="form-select"></select>
+                        </div>
+                        <div id="edit-tournaments-status" class="mb-3 d-none"></div>
+                        <div id="edit-matches-status" class="mb-3 d-none"></div>
+                        <div class="mb-3">
+                            <label for="edit-day-btn" class="form-label">Day</label>
+                            <div id="edit-day"></div>
+                        </div>
+                        <div id="edit-rows"></div>
+                        <button id="edit-submit" class="btn btn-primary w-100" disabled>Save changes</button>
                     </div>
                 </div>
             </div>

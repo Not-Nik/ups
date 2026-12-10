@@ -707,6 +707,57 @@ th[aria-sort="descending"] .sort-btn::after {
         "t ffa .   ffb .";
 }
 
+/* Admin: a stored match of the edit card — the add form's row with the teams as text,
+   each against its own score, and nothing to remove or to name on toornament. A day
+   holds dozens of them, so the forfeit toggles sit beside the scores, not under them. */
+.admin-edit-row {
+    grid-template-columns: minmax(0, 1fr) 2.5rem 3.75rem auto 3.75rem 2.5rem minmax(0, 1fr);
+    grid-template-areas: "a ffa sa sep sb ffb b";
+    margin-bottom: 0.5rem;
+    border-radius: 0.375rem;
+}
+
+/* A score that is not the stored one yet: what Save is about to send. */
+.admin-edit-changed {
+    background: var(--bs-tertiary-bg);
+    box-shadow: -0.5rem 0 0 var(--bs-tertiary-bg), 0.5rem 0 0 var(--bs-tertiary-bg), calc(-0.5rem - 3px) 0 0 var(--accent);
+}
+
+.admin-edit-team {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.admin-edit-team .admin-team-choice {
+    flex: 0 1 auto;
+}
+
+.admin-edit-team.admin-match-a {
+    justify-content: flex-end;
+}
+
+.admin-edit-team.admin-match-b {
+    flex-direction: row-reverse;
+    justify-content: flex-end;
+}
+
+.admin-edit-section {
+    margin: 1rem 0 0.5rem;
+    color: var(--bs-secondary-color);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+#edit-rows {
+    margin-bottom: 1rem;
+}
+
+#edit-rows:empty {
+    margin-bottom: 0;
+}
+
 @media (max-width: 575.98px) {
     .admin-match-row {
         grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
@@ -726,6 +777,24 @@ th[aria-sort="descending"] .sort-btn::after {
             "sa  sep sb"
             "ffa .   ffb"
             "t   t   t";
+    }
+
+    /* A team to a line, logo first, with its score and its forfeit toggle at the end. */
+    .admin-edit-row {
+        grid-template-columns: minmax(0, 1fr) 3.75rem 2.5rem;
+        grid-template-areas:
+            "a sa ffa"
+            "b sb ffb";
+    }
+
+    .admin-edit-row .admin-match-sep {
+        display: none;
+    }
+
+    .admin-edit-team.admin-match-a,
+    .admin-edit-team.admin-match-b {
+        flex-direction: row;
+        justify-content: flex-start;
     }
 }
 

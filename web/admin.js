@@ -1,5 +1,5 @@
 // ============== Admin ==============
-// Panel for adding tournaments and matches, setting how many places of a league users
+// Panel for adding tournaments and matches, editing the scores of stored matches, setting how many places of a league users
 // predict and how often each tournament is refreshed from toornament. The endpoints require a valid token belonging to an admin account;
 // the server answers 404 otherwise.
 
@@ -155,11 +155,12 @@ $('login-password').addEventListener('keydown', e => {
 let tournaments = []; // from /api/tournaments, for the refresh interval card
 
 // Every card whose tournament select is filled from /api/tournaments. One failed load
-// leaves all three of them empty, so all three have to say so.
+// leaves all of them empty, so all of them have to say so.
 const tournamentStatus = () => [
     $('match-tournaments-status'),
     $('picks-tournaments-status'),
     $('refresh-tournaments-status'),
+    $('edit-tournaments-status'),
 ];
 
 // The list itself plus what is read off the tournament it selects. A retry re-runs this
@@ -167,6 +168,7 @@ const tournamentStatus = () => [
 const reloadTournaments = () => loadTournamentOptions().then(() => {
     loadTournamentData();
     loadPickCounts();
+    loadEditMatches();
 });
 
 async function loadTournamentOptions() {
@@ -174,7 +176,8 @@ async function loadTournamentOptions() {
         tournamentStatus(), reloadTournaments);
     if (!Array.isArray(list)) return;
     tournaments = list;
-    for (const select of [$('match-tournament'), $('picks-tournament'), $('refresh-tournament')]) {
+    for (const id of ['match-tournament', 'picks-tournament', 'refresh-tournament', 'edit-tournament']) {
+        const select = $(id);
         select.replaceChildren(...list.slice().sort(byNewestTournament).map(t =>
             makeEl('option', {value: t.tournament_id, textContent: t.name})
         ));
@@ -200,6 +203,7 @@ async function submitTournament(btn) {
         $('tournament-toornament').value = '';
         await loadTournamentOptions(); // the new tournament lands in the match form,
         switchMatchTournament(); // which must not keep the teams and sections of the old one
+        switchEditTournament(); // ... and the edit card's select, whose rows are the old one's
         loadPickCounts(); // ... and the select above the pick counts starts over
     } catch (e) {
         report(e, 'Tournament could not be added', true);
@@ -692,39 +696,11 @@ function addMatchRow({focus = false} = {}) {
         picker.fill(teamNames, teamsEmpty);
         return picker;
     };
-    const score = side => {
-        const input = makeEl('input', {
-            type: 'number',
-            min: '0',
-            className: `form-control admin-match-score admin-match-score-${side.toLowerCase()}`,
-        });
-        input.setAttribute('aria-label', `Score ${side} (final)`);
-        return input;
-    };
-    const forfeit = side => {
-        const btn = makeEl('button', {
-            type: 'button',
-            className: `btn btn-sm btn-outline-secondary admin-match-ff admin-match-ff-${side.toLowerCase()}`,
-            textContent: 'FF',
-            title: `Team ${side} forfeited`,
-        });
-        btn.setAttribute('aria-label', `Team ${side} forfeited`);
-        btn.setAttribute('aria-pressed', 'false');
-        btn.addEventListener('click', () => {
-            const key = side.toLowerCase();
-            setForfeit(row, row.forfeit === key ? null : key);
-        });
-        return btn;
-    };
     const row = {
         el: makeEl('div', {className: 'admin-match-row'}),
         a: team('A'),
         b: team('B'),
-        scoreA: score('A'),
-        scoreB: score('B'),
-        ffA: forfeit('A'),
-        ffB: forfeit('B'),
-        forfeit: null, // 'a' or 'b': the side that forfeited, see setForfeit
+        scores: makeScoreControls(),
         toornament: makeEl('input', {
             type: 'text',
             className: 'form-control form-control-sm admin-match-toornament',
@@ -735,10 +711,11 @@ function addMatchRow({focus = false} = {}) {
     row.toornament.setAttribute('aria-label', 'Toornament id');
     row.remove.setAttribute('aria-label', 'Remove match');
     row.remove.addEventListener('click', () => removeMatchRow(row));
+    const {scoreA, scoreB, ffA, ffB} = row.scores;
     row.el.append(
-        row.a.el, row.scoreA,
+        row.a.el, scoreA,
         makeEl('span', {className: 'admin-match-sep', textContent: ':'}),
-        row.scoreB, row.b.el, row.toornament, row.ffA, row.ffB, row.remove,
+        scoreB, row.b.el, row.toornament, ffA, ffB, row.remove,
     );
     $('match-rows').append(row.el);
     matchRows.push(row);
@@ -746,17 +723,69 @@ function addMatchRow({focus = false} = {}) {
     if (focus) row.a.btn.focus();
 }
 
+// The two score boxes of a match and, for under each, the toggle that marks that side's
+// forfeit: what a row of the add form and a row of the edit card share. `forfeit` is
+// 'a' or 'b', the side that forfeited (see setForfeit), `typed` what the boxes held before
+// a forfeit emptied them, and `onChange` hears every edit, typed or toggled.
+function makeScoreControls({onChange} = {}) {
+    const controls = {forfeit: null};
+    for (const key of SIDES) {
+        const side = key.toUpperCase();
+        const input = makeEl('input', {
+            type: 'number',
+            min: '0',
+            className: `form-control admin-match-score admin-match-score-${key}`,
+        });
+        input.setAttribute('aria-label', `Score ${side} (final)`);
+        input.addEventListener('input', () => onChange?.());
+        const btn = makeEl('button', {
+            type: 'button',
+            className: `btn btn-sm btn-outline-secondary admin-match-ff admin-match-ff-${key}`,
+            textContent: 'FF',
+            title: `Team ${side} forfeited`,
+        });
+        btn.setAttribute('aria-label', `Team ${side} forfeited`);
+        btn.setAttribute('aria-pressed', 'false');
+        btn.addEventListener('click', () => {
+            const next = controls.forfeit === key ? null : key;
+            // What the boxes held comes back once the forfeit is taken off again: a
+            // toggle pressed by mistake must not cost the score it stood in for.
+            if (controls.forfeit === null) controls.typed = [controls.scoreA.value, controls.scoreB.value];
+            setForfeit(controls, next);
+            if (next === null && controls.typed) [controls.scoreA.value, controls.scoreB.value] = controls.typed;
+            onChange?.();
+        });
+        controls[`score${side}`] = input;
+        controls[`ff${side}`] = btn;
+    }
+    return controls;
+}
+
 // A forfeit is a result without a map score: the server stores -1 for the side that
-// forfeited and 0 for the other, and the site shows it as FF:W. The row shows the same
-// in place of its scores, which can't be typed while one side has forfeited.
-function setForfeit(row, side) {
-    row.forfeit = side;
-    for (const [key, input, btn] of [['a', row.scoreA, row.ffA], ['b', row.scoreB, row.ffB]]) {
-        btn.setAttribute('aria-pressed', String(side === key)); // also what styles it
+// forfeited and 0 for the other, and the site shows it as FF:W. The controls show the
+// same in place of their scores, which can't be typed while one side has forfeited.
+function setForfeit(controls, side) {
+    controls.forfeit = side;
+    for (const key of SIDES) {
+        const input = controls[`score${key.toUpperCase()}`];
+        controls[`ff${key.toUpperCase()}`].setAttribute('aria-pressed', String(side === key)); // also what styles it
         input.disabled = side !== null;
         input.placeholder = side === null ? '' : side === key ? 'FF' : 'W';
         if (side !== null) input.value = '';
     }
+}
+
+// What the controls stand for, as the server stores it: {score_a, score_b}, or undefined
+// (the box at fault shaken, nothing to send) for a score that is no whole number.
+function readScores(controls) {
+    if (controls.forfeit) {
+        return {score_a: controls.forfeit === 'a' ? -1 : 0, score_b: controls.forfeit === 'b' ? -1 : 0};
+    }
+    const score_a = intOrNull(controls.scoreA, 'Score A');
+    if (score_a === undefined) return undefined;
+    const score_b = intOrNull(controls.scoreB, 'Score B');
+    if (score_b === undefined) return undefined;
+    return {score_a, score_b};
 }
 
 function dropMatchRow(row) {
@@ -805,23 +834,14 @@ function matchBodies() {
             if (!picker.value) return reject(picker.btn);
         }
         if (row.a.value === row.b.value) return reject(row.b.btn, 'Team A and Team B must differ.');
-        let score_a, score_b;
-        if (row.forfeit) {
-            score_a = row.forfeit === 'a' ? -1 : 0;
-            score_b = row.forfeit === 'b' ? -1 : 0;
-        } else {
-            score_a = intOrNull(row.scoreA, 'Score A');
-            if (score_a === undefined) return null;
-            score_b = intOrNull(row.scoreB, 'Score B');
-            if (score_b === undefined) return null;
-        }
+        const scores = readScores(row.scores);
+        if (!scores) return null;
         rows.push({
             team_a: row.a.value,
             team_b: row.b.value,
             logo_a: teamLogos.get(row.a.value) || '',
             logo_b: teamLogos.get(row.b.value) || '',
-            score_a,
-            score_b,
+            ...scores,
             toornament_id: row.toornament.value.trim() || null,
         });
     }
@@ -860,7 +880,9 @@ async function submitMatches(btn) {
     // before the confirmation: a server that is refreshing answers it with a toast of
     // its own, which must not take the confirmation's place.
     try {
-        await loadTournamentData();
+        // The edit card lists these matches too, where it shows their tournament.
+        const shown = $('edit-tournament').value === $('match-tournament').value;
+        await Promise.all([loadTournamentData(), shown ? loadEditMatches() : null]);
     } finally {
         btn.disabled = false;
     }
@@ -879,6 +901,218 @@ function switchMatchTournament() {
     loadTournamentData();
 }
 
+// ============== Edit scores ==============
+// One tournament's stored matches, a day at a time, each with its score in the boxes the
+// add form uses. Only the score of a match can be changed here, and one save stores
+// every row that was.
+
+let editMatches = []; // the matches of the card's tournament, as last loaded
+const editRows = []; // the rows of the open day: {match, controls, el, stored}
+
+// A day the way its tab on the site reads: the round, led by the stage where the stage
+// keeps its days to itself.
+const dayTitle = day => {
+    const [stage, round] = dayParts(day);
+    return stage ? `${stage} / ${round}` : round;
+};
+
+const editDayPicker = makePicker({
+    id: 'edit-day-btn',
+    render: day => [label(dayTitle(day), 'Select day…')],
+    onSelect: showEditDay,
+});
+$('edit-day').append(editDayPicker.el);
+
+// What the controls hold, in a form two states can be compared in. A box holding
+// something that is no number reports an empty value, which must not read as empty.
+const scoreState = controls => controls.forfeit ? `ff:${controls.forfeit}`
+    : [controls.scoreA, controls.scoreB].map(el => el.validity.badInput ? '?' : el.value.trim()).join(':');
+
+// Fill the controls from a stored score. -1 is the side that forfeited, see setForfeit.
+function showScores(controls, scoreA, scoreB) {
+    const forfeit = scoreA === -1 ? 'a' : scoreB === -1 ? 'b' : null;
+    setForfeit(controls, forfeit);
+    if (forfeit) return;
+    controls.scoreA.value = scoreA ?? '';
+    controls.scoreB.value = scoreB ?? '';
+}
+
+function editRow(match) {
+    const controls = makeScoreControls({onChange: updateEditSubmit});
+    showScores(controls, match.score_a, match.score_b);
+    const team = side => {
+        const name = match[`team_${side}`];
+        const logo = match[`logo_${side}`];
+        const upper = side.toUpperCase();
+        // The add form's "Score A" says nothing in a list of matches.
+        controls[`score${upper}`].setAttribute('aria-label', `Score of ${name}`);
+        controls[`ff${upper}`].setAttribute('aria-label', `${name} forfeited`);
+        controls[`ff${upper}`].title = `${name} forfeited`;
+        const el = makeEl('div', {className: `admin-edit-team admin-match-${side}`});
+        if (logo) el.append(makeEl('img', {className: 'admin-team-logo', src: proxied(logo), alt: ''}));
+        // The whole name on hover: the row cuts a long one.
+        el.append(makeEl('span', {className: 'admin-team-choice', textContent: name, title: name}));
+        return el;
+    };
+    const el = makeEl('div', {className: 'admin-match-row admin-edit-row'});
+    el.append(
+        team('a'), controls.scoreA,
+        makeEl('span', {className: 'admin-match-sep', textContent: ':'}),
+        controls.scoreB, team('b'), controls.ffA, controls.ffB,
+    );
+    // `stored` is what the row shows untouched, which is what an edit is told apart by.
+    return {match, controls, el, stored: scoreState(controls)};
+}
+
+const isChanged = row => scoreState(row.controls) !== row.stored;
+
+// Marks the rows whose score is no longer the stored one, and has the button say how
+// many of them it is about to save.
+let editSaving = false;
+
+function updateEditSubmit() {
+    let n = 0;
+    for (const row of editRows) {
+        const changed = isChanged(row);
+        row.el.classList.toggle('admin-edit-changed', changed);
+        if (changed) n++;
+    }
+    const btn = $('edit-submit');
+    btn.disabled = editSaving || n === 0;
+    btn.textContent = n === 0 ? 'Save changes' : n === 1 ? 'Save 1 change' : `Save ${n} changes`;
+}
+
+// The matches of the picked day, under a heading per stage and group. An edit not saved
+// yet stays on its match when the day it was made on is shown again (after a save, or
+// when the add form stored a match), and goes with its row when another day is.
+function showEditDay() {
+    const day = editDayPicker.value;
+    const sections = new Map();
+    for (const m of editMatches) {
+        if (day && dayKey(m) === day) pushTo(sections, sectionKey(m), m);
+    }
+    const unsaved = new Map(editRows.filter(isChanged).map(row => [row.match.id, row.controls]));
+    editRows.length = 0;
+    const nodes = [];
+    for (const key of [...sections.keys()].sort(sectionOrder)) {
+        const [stage, group] = sectionParts(key);
+        const title = [stage, group].filter(Boolean).join(' / ');
+        if (title) nodes.push(makeEl('h3', {className: 'admin-edit-section', textContent: title}));
+        for (const match of sections.get(key)) {
+            const row = editRow(match);
+            const edit = unsaved.get(match.id);
+            if (edit) {
+                row.controls.typed = edit.typed;
+                setForfeit(row.controls, edit.forfeit);
+                row.controls.scoreA.value = edit.scoreA.value;
+                row.controls.scoreB.value = edit.scoreB.value;
+            }
+            editRows.push(row);
+            nodes.push(row.el);
+        }
+    }
+    $('edit-rows').replaceChildren(...nodes);
+    updateEditSubmit();
+}
+
+const editTournamentId = () => {
+    const tid = parseInt($('edit-tournament').value, 10);
+    return isNaN(tid) ? null : tid;
+};
+
+// `failed` marks a list that is empty because the matches could not be loaded.
+function showEditMatches(matches, failed = false) {
+    editMatches = matches;
+    // A match without a round has no day on the site either.
+    const days = [...new Set(matches.map(dayKey))].filter(Boolean).sort(compareDays);
+    editDayPicker.fill(days, failed ? 'Matches could not be loaded.' : null);
+    // A reload keeps the open day. A tournament opens on the first day that still has a
+    // match to score, like the site, else on its last.
+    if (!editDayPicker.value && days.length) {
+        const unscored = m => m.score_a == null || m.score_b == null;
+        const open = days.find(day => matches.some(m => dayKey(m) === day && unscored(m))) ?? days.at(-1);
+        editDayPicker.set(open, {notify: false});
+    }
+    showEditDay();
+}
+
+// Only the newest load may fill the card, see loadTournamentData.
+let editLoads = 0;
+
+async function loadEditMatches() {
+    const load = ++editLoads;
+    const tid = editTournamentId();
+    const status = $('edit-matches-status');
+    let matches = [];
+    let failed = false;
+    if (tid === null) {
+        setHidden(status, true);
+    } else {
+        const list = await loadList('Matches', () => api(`/api/matches/${tid}`), [status], loadEditMatches);
+        if (load !== editLoads) return;
+        if (Array.isArray(list)) matches = list;
+        else failed = true;
+        if (!failed && !matches.length) {
+            status.replaceChildren(statusNote('No matches yet.'));
+            setHidden(status, false);
+        }
+    }
+    showEditMatches(matches, failed);
+}
+
+// The body of the save, one entry per changed row, or null when a row can't be sent: its
+// box at fault is shaken and focused, and nothing is sent.
+function scoreBodies() {
+    const body = [];
+    for (const row of editRows.filter(isChanged)) {
+        const scores = readScores(row.controls);
+        if (!scores) return null;
+        // Half a score is no result, and the server refuses it.
+        if ((scores.score_a === null) !== (scores.score_b === null)) {
+            const empty = scores.score_a === null ? row.controls.scoreA : row.controls.scoreB;
+            toast('Enter both scores, or neither.');
+            shakeEl(empty);
+            empty.focus();
+            return null;
+        }
+        body.push({id: row.match.id, ...scores});
+    }
+    return body;
+}
+
+// Only the changed rows are sent, so a score a refresh has changed since the card loaded
+// is not written back by a save that never touched it. The server stores them all or
+// nothing, so a failed save leaves the rows as they were filled.
+async function submitScores() {
+    const body = scoreBodies();
+    if (!body?.length) return;
+    editSaving = true;
+    updateEditSubmit();
+    try {
+        await api('/api/match/score', {method: 'POST', body});
+    } catch (e) {
+        report(e, 'Scores could not be saved', true);
+        editSaving = false;
+        updateEditSubmit();
+        return;
+    }
+    // The reload goes before the confirmation, see submitMatches.
+    try {
+        await loadEditMatches();
+    } finally {
+        editSaving = false;
+        updateEditSubmit();
+    }
+    toast(body.length === 1 ? 'Score saved.' : `${body.length} scores saved.`, true);
+}
+
+// Days are a tournament's own: the old one's go now, not when the new ones arrive.
+function switchEditTournament() {
+    editDayPicker.clear();
+    showEditMatches([]);
+    loadEditMatches();
+}
+
 // ============== Init ==============
 
 $('tournament-submit').addEventListener('click', () => submitTournament($('tournament-submit')));
@@ -886,6 +1120,8 @@ $('match-submit').addEventListener('click', () => submitMatches($('match-submit'
 $('match-add-row').addEventListener('click', () => addMatchRow({focus: true}));
 $('login-submit').addEventListener('click', () => submitLogin($('login-submit')));
 $('match-tournament').addEventListener('change', switchMatchTournament);
+$('edit-tournament').addEventListener('change', switchEditTournament);
+$('edit-submit').addEventListener('click', submitScores);
 $('picks-tournament').addEventListener('change', loadPickCounts);
 $('picks-submit').addEventListener('click', () => submitPickCounts($('picks-submit')));
 $('refresh-tournament').addEventListener('change', showRefreshInterval);

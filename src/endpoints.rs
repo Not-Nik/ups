@@ -294,6 +294,56 @@ pub async fn add_match(
     Ok(warp::reply())
 }
 
+/// What a match's score may be set to: nothing (not played yet), a result, or a forfeit,
+/// which is -1 for the side that forfeited and 0 for the other (see `loader::scores`).
+fn valid_score(a: Option<i64>, b: Option<i64>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => (a >= 0 && b >= 0) || matches!((a, b), (-1, 0) | (0, -1)),
+        _ => false,
+    }
+}
+
+/// Set the scores of one admin submit, all of them or none. False, with nothing stored,
+/// when one of them names a match that does not exist.
+async fn store_scores(conn: &mut SqliteConnection, scores: Vec<MatchScore>) -> sqlx::Result<bool> {
+    let mut tx = conn.begin().await?;
+    for score in scores {
+        let known =
+            matches::set_match_score(&mut tx, score.id as i64, score.score_a, score.score_b)
+                .await?;
+        if !known {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+pub async fn set_match_scores(
+    conn: Arc<Mutex<SqliteConnection>>,
+    auth: String,
+    scores: Vec<MatchScore>,
+) -> Result<impl warp::Reply, warp::Rejection> {
+    let mut conn_lock = conn.lock().await;
+
+    verify_admin(&mut conn_lock, auth).await?;
+
+    if scores.is_empty() || !scores.iter().all(|s| valid_score(s.score_a, s.score_b)) {
+        return Err(warp::reject::custom(BadRequest));
+    }
+
+    if !store_scores(&mut conn_lock, scores)
+        .await
+        .map_err(|_| warp::reject::custom(InternalError))?
+    {
+        return Err(warp::reject::custom(BadRequest));
+    }
+
+    Ok(warp::reply())
+}
+
 pub async fn bracket(
     conn: Arc<Mutex<SqliteConnection>>,
     query: Bracket,
@@ -1032,5 +1082,146 @@ mod tests {
             .expect("an empty batch must be rejected");
 
         assert!(rejection.find::<BadRequest>().is_some(), "{rejection:?}");
+    }
+
+    /// A database holding tournament 1 and two matches of it, ids 1 and 2, both 3:1.
+    async fn scored_db() -> Arc<Mutex<SqliteConnection>> {
+        let db = tournament_db().await;
+        store_matches(
+            &mut *db.lock().await,
+            vec![seeding(1, "A", "B"), seeding(1, "C", "D")],
+        )
+        .await
+        .unwrap();
+        db
+    }
+
+    fn score(id: u64, score_a: Option<i64>, score_b: Option<i64>) -> MatchScore {
+        MatchScore {
+            id,
+            score_a,
+            score_b,
+        }
+    }
+
+    async fn score_of(
+        db: &Arc<Mutex<SqliteConnection>>,
+        match_id: i64,
+    ) -> (Option<i64>, Option<i64>) {
+        sqlx::query_as("SELECT ScoreA, ScoreB FROM matches WHERE MatchID = ?")
+            .bind(match_id)
+            .fetch_one(&mut *db.lock().await)
+            .await
+            .unwrap()
+    }
+
+    #[test]
+    fn a_score_is_both_sides_or_neither_and_negative_only_as_a_forfeit() {
+        assert!(valid_score(None, None));
+        assert!(valid_score(Some(0), Some(0)));
+        assert!(valid_score(Some(3), Some(2)));
+        assert!(valid_score(Some(-1), Some(0)));
+        assert!(valid_score(Some(0), Some(-1)));
+        assert!(!valid_score(Some(3), None));
+        assert!(!valid_score(None, Some(0)));
+        assert!(!valid_score(Some(-1), Some(-1)));
+        assert!(!valid_score(Some(-1), Some(2)));
+        assert!(!valid_score(Some(-2), Some(0)));
+    }
+
+    #[tokio::test]
+    async fn scores_are_set_changed_and_cleared() {
+        let db = scored_db().await;
+
+        let stored = store_scores(
+            &mut *db.lock().await,
+            vec![score(1, Some(0), Some(-1)), score(2, None, None)],
+        )
+        .await
+        .unwrap();
+
+        assert!(stored);
+        assert_eq!(score_of(&db, 1).await, (Some(0), Some(-1)));
+        assert_eq!(score_of(&db, 2).await, (None, None));
+    }
+
+    #[tokio::test]
+    async fn an_unknown_match_stores_nothing_of_its_batch() {
+        let db = scored_db().await;
+
+        let stored = store_scores(
+            &mut *db.lock().await,
+            vec![score(1, Some(2), Some(0)), score(999, Some(1), Some(0))],
+        )
+        .await
+        .unwrap();
+
+        assert!(!stored);
+        assert_eq!(score_of(&db, 1).await, (Some(3), Some(1)));
+    }
+
+    #[tokio::test]
+    async fn a_score_change_keeps_the_match_and_its_predictions() {
+        let db = scored_db().await;
+        sign_up(&db, "Alice").await;
+        predict(&db, "Alice").await;
+
+        let stored = store_scores(&mut *db.lock().await, vec![score(1, Some(2), Some(3))])
+            .await
+            .unwrap();
+
+        assert!(stored);
+        assert_eq!(score_of(&db, 1).await, (Some(2), Some(3)));
+        assert_eq!(count(&db, "matches").await, 2);
+        assert_eq!(count(&db, "predictions").await, 1);
+    }
+
+    #[tokio::test]
+    async fn score_batches_that_are_empty_invalid_or_unknown_are_bad_requests() {
+        let db = scored_db().await;
+        let token = sign_up(&db, "admin").await;
+        sqlx::query("UPDATE users SET Admin = 1 WHERE Name = 'admin'")
+            .execute(&mut *db.lock().await)
+            .await
+            .unwrap();
+
+        let batches = [
+            Vec::new(),
+            vec![score(1, Some(2), Some(0)), score(2, Some(1), None)],
+            vec![score(1, Some(2), Some(0)), score(999, Some(1), Some(0))],
+        ];
+        for batch in batches {
+            let rejection = set_match_scores(db.clone(), format!("Bearer {token}"), batch)
+                .await
+                .err()
+                .expect("the batch must be rejected");
+            assert!(rejection.find::<BadRequest>().is_some(), "{rejection:?}");
+        }
+        // Nothing of a refused batch was stored.
+        assert_eq!(score_of(&db, 1).await, (Some(3), Some(1)));
+    }
+
+    #[tokio::test]
+    async fn an_admin_sets_scores_and_nobody_else_does() {
+        let db = scored_db().await;
+        let user = sign_up(&db, "user").await;
+        let admin = sign_up(&db, "admin").await;
+        sqlx::query("UPDATE users SET Admin = 1 WHERE Name = 'admin'")
+            .execute(&mut *db.lock().await)
+            .await
+            .unwrap();
+        let batch = || vec![score(1, Some(0), Some(2))];
+
+        let refused = set_match_scores(db.clone(), format!("Bearer {user}"), batch())
+            .await
+            .err()
+            .expect("a non-admin must be rejected");
+        assert!(refused.is_not_found(), "{refused:?}");
+        assert_eq!(score_of(&db, 1).await, (Some(3), Some(1)));
+
+        assert!(set_match_scores(db.clone(), format!("Bearer {admin}"), batch())
+            .await
+            .is_ok());
+        assert_eq!(score_of(&db, 1).await, (Some(0), Some(2)));
     }
 }

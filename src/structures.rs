@@ -60,6 +60,15 @@ pub struct Match {
     pub round_name: String,
 }
 
+/// A new score for a stored match, in the same terms as `Match`'s: both sides or neither,
+/// a forfeit being -1 and 0.
+#[derive(Deserialize, Debug)]
+pub struct MatchScore {
+    pub id: u64,
+    pub score_a: Option<i64>,
+    pub score_b: Option<i64>,
+}
+
 #[derive(Deserialize, Serialize, Debug, FromRow)]
 pub struct BracketNode {
     #[sqlx(rename = "NodeId")]

@@ -26,7 +26,10 @@ Vanilla HTML/CSS/JS, **no build step**. Files are served as-is.
   stored by one submit into the stage, optional group and round picked under the rows; a row's FF toggle under a
   score stores that side's forfeit, -1 for it and 0 for the other, in place of the scores; every picker is a button
   over a search box that narrows its entries as you type, and stage, group and round also take a typed name that
-  is no entry yet), set each league stage's pick count
+  is no entry yet), edit the scores of stored matches (the Edit scores card: one tournament's matches a day at a
+  time under a heading per stage and group, the add form's score boxes and FF toggles filled from the stored score;
+  one Save posts only the changed rows to `/api/match/score`, both scores or neither, emptying both clears the
+  score; switching day or tournament drops unsaved edits, a reload of the open day keeps them), set each league stage's pick count
   and whether its groups stay predictable after their first result, each tournament's refresh interval,
   and release a passwordless account so its name can be claimed again
   (login-gated, admin-only)
@@ -97,6 +100,7 @@ All JSON. Auth via `Authorization: Bearer <token>`.
 | POST   | `/api/tournament`      | admin| `{name, toornament_id?}` (+ a dummy `tournament_id`) — creates a tournament; the id is auto-assigned and returned on `/api/tournaments` |
 | POST   | `/api/tournament/:id/refresh` | admin| The interval as a bare JSON number (e.g. `21600`) — sets the shortest gap between two toornament refreshes of the tournament, in seconds, 60 to 604800 (a week). `BadRequest` outside that range or for an unknown tournament. Applies to the next request at once; the admin panel edits it in minutes |
 | POST   | `/api/match`           | admin| A JSON array of full `Match` bodies, stored all or nothing (one transaction): `tournament_id`, `team_a/b`, `logo_a/b`, `score_a/b?`, `stage_name`, `group_name` (`""` for a match without a group), `round_name`, plus optional `stage_type`, `stage_number`, `toornament_id` (+ dummy `id`). Teams, stage, group and round are looked up by name and created where the tournament has none. `BadRequest` for an empty array |
+| POST   | `/api/match/score`     | admin| A JSON array of `{id, score_a, score_b}`, stored all or nothing — sets the score of each stored match, `null` on both sides clearing it (which reopens the match for predictions). A forfeit is -1 for the side that forfeited and 0 for the other. `BadRequest` (and nothing stored) for an empty array, an unknown id, a row with one score only or a negative score that is not the forfeit pair. Predictions are left alone, and a toornament refresh overwrites the score of a synced match once the feed has one |
 | -      | `/api/proxy`           | -    | Image proxy for team logos; every `<img>` goes through it (`proxied(url)` in common.js)      |
 
 A standings row carries `stage_name`, `stage_number`, `stage_type`, `group_id` (what a `/api/submit` standings entry takes), `group_name`, `group_number`, `position`, `rank`

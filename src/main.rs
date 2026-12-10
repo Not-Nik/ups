@@ -201,6 +201,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and(warp::body::json())
         .and_then(endpoints::add_match);
 
+    let set_match_scores = warp::path!("api" / "match" / "score")
+        .and(rate_limit.clone())
+        .and(warp::post())
+        .and(conn.clone())
+        .and(warp::header("Authorization"))
+        .and(warp::body::json())
+        .and_then(endpoints::set_match_scores);
+
     let brackets = warp::path!("api" / "brackets" / u32)
         .and(rate_limit.clone())
         .and(warp::get())
@@ -328,6 +336,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .or(matches)
         .or(match_)
         .or(add_match)
+        .or(set_match_scores)
         .or(brackets)
         .or(bracket)
         .boxed()
