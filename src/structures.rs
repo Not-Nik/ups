@@ -97,6 +97,11 @@ pub struct BracketNode {
     pub team_a: Option<String>,
     #[sqlx(rename = "TeamB")]
     pub team_b: Option<String>,
+    // The teams' ids (Team::id): names aren't unique, and bracket picks name teams by id.
+    #[sqlx(rename = "TeamAId")]
+    pub team_a_id: Option<u64>,
+    #[sqlx(rename = "TeamBId")]
+    pub team_b_id: Option<u64>,
     #[sqlx(rename = "LogoA")]
     pub logo_a: Option<String>,
     #[sqlx(rename = "LogoB")]
@@ -185,8 +190,8 @@ pub struct Stage {
     pub stage_type: String,
     #[sqlx(rename = "PickCount")]
     pub pick_count: u64,
-    /// Whether the stage keeps taking standing predictions after one of its matches has
-    /// been scored.
+    /// Whether the stage keeps taking standing predictions (a league) or bracket picks (a
+    /// bracket) after one of its matches has been scored.
     #[sqlx(rename = "ForceOpen")]
     pub force_open: bool,
 }
@@ -263,6 +268,8 @@ pub struct Submission {
     pub predictions: Vec<PredictionSubmission>,
     #[serde(default)]
     pub standings: Vec<StandingPredictionSubmission>,
+    #[serde(default)]
+    pub brackets: Vec<BracketSubmission>,
 }
 
 #[derive(Serialize, Debug, FromRow)]
@@ -322,6 +329,22 @@ pub struct StandingPredictionSubmission {
     pub teams: Vec<u64>,
 }
 
+/// A user's pick for one bracket node, by team id: who wins it and who loses it.
+#[derive(Deserialize, Serialize, Debug)]
+pub struct BracketPick {
+    pub node_id: String,
+    pub winner: u64,
+    pub loser: u64,
+}
+
+/// A user's picks for one bracket stage. Replaces all of their previous picks on that
+/// stage; an empty list clears them.
+#[derive(Deserialize, Serialize, Debug)]
+pub struct BracketSubmission {
+    pub stage_id: u64,
+    pub picks: Vec<BracketPick>,
+}
+
 #[derive(Serialize, Debug)]
 pub struct Token {
     pub token: String,
@@ -356,6 +379,38 @@ pub struct Bracket {
     pub stage: String,
     #[sqlx(rename = "Group")]
     pub group: String,
+}
+
+/// One bracket (stage, group) pair of a tournament, as /api/brackets/:id lists it.
+#[derive(Serialize, Debug, FromRow)]
+pub struct BracketEntry {
+    #[sqlx(rename = "TournamentID")]
+    pub tournament_id: u64,
+    #[sqlx(rename = "Stage")]
+    pub stage: String,
+    #[sqlx(rename = "Group")]
+    pub group: String,
+    /// What a /api/submit brackets entry takes.
+    #[sqlx(rename = "StageID")]
+    pub stage_id: u64,
+    /// Whether the stage still takes bracket picks, see predictions::BRACKET_OPEN_SQL.
+    #[sqlx(rename = "Open")]
+    pub open: bool,
+}
+
+/// A user's pick for one bracket node: the teams they say win and lose it.
+#[derive(Serialize, Debug, FromRow)]
+pub struct BracketPrediction {
+    #[sqlx(rename = "Name")]
+    pub name: String,
+    #[sqlx(rename = "StageID")]
+    pub stage_id: u64,
+    #[sqlx(rename = "NodeId")]
+    pub node_id: String,
+    #[sqlx(rename = "Winner")]
+    pub winner: u64,
+    #[sqlx(rename = "Loser")]
+    pub loser: u64,
 }
 
 #[derive(Serialize, Deserialize)]

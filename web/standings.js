@@ -11,7 +11,6 @@ let standingsLoad = null;
 const standings = {
     stages: [],      // [{name, tables: [table]}] in display order, a table as built by renderStandings
     active: null,    // param of the open table
-    predictor: null, // whose picks the open table's C column shows; null for the community
     // The column every table sorts by, shared so it holds from table to table (and across
     // a predictor switch). Not kept in the URL, like the leaderboard's sort.
     sort: {key: 'position', asc: true},
@@ -24,10 +23,8 @@ const loadStandings = id => standingsLoad ??= renderStandings(id);
 // rendered tables.
 const standingsParam = (stage, group, single) => single ? stage : `${stage}:${group}`;
 
-// Read by syncUrl; null until the standings have loaded. A null predictor (the
-// community) keeps ?predictor= out of the URL.
+// Read by syncUrl; null until the standings have loaded.
 const activeStandingsTable = () => standings.active;
-const activeStandingsPredictor = () => standings.predictor;
 
 const stageOfTable = param => standings.stages.find(s => s.tables.some(t => t.param === param));
 const tableOf = param => stageOfTable(param)?.tables.find(t => t.param === param);
@@ -39,11 +36,11 @@ function activateStandingsTable(param, record = 'push') {
     const stage = stageOfTable(param);
     const table = tableOf(param);
     if (table) {
-        showPredictor(table, predictorIn(table, standings.predictor));
+        showPredictor(table, predictorIn(table, state.predictor));
         // Sorted somewhere else since it was last open.
         table.resort();
     }
-    renderPredictorPicker(table);
+    renderStandingsPicker(table);
     $('standings-stage-tabs').querySelectorAll('.tab-btn').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.stage === stage?.name);
     });
@@ -73,7 +70,6 @@ function activateWantedStandingsTable(record = null) {
     if (!all.length) return;
     const params = urlParams();
     const wanted = params.get('table');
-    standings.predictor = knownPredictor(params.get('predictor'));
     activateStandingsTable((all.find(t => t.param === wanted) ?? all[0]).param, record);
 }
 
@@ -387,8 +383,9 @@ function predictorColumn(name, place) {
 // ============== Whose prediction ==============
 // The dropdown above the table picks whose order the C column shows: the community's, or
 // that of any one person who predicted the open group, found through its search box. The
-// choice is ?predictor=<name>, left out for the community. It holds across tables: one the
-// person didn't predict shows the community's order, the dropdown still naming them.
+// choice is the page's one predictor (state.predictor, ?predictor=<name>, see predictor.js),
+// shared with the brackets. It holds across tables: one the person didn't predict shows
+// the community's order, the dropdown still naming them.
 
 // The table's own spelling of `name`, or null (the community) where they didn't predict it.
 function predictorIn(table, name) {
@@ -431,18 +428,8 @@ async function openStandingsPredictor(table, predictor) {
     activateView('standings');
     await loadStandings(state.activeTournament);
     if (state.activeView !== 'standings' || !tableOf(table)) return;
-    standings.predictor = knownPredictor(predictor);
+    setPredictor(knownPredictorName(predictor), null);
     activateStandingsTable(table, 'replace');
-}
-
-// The stored spelling of `name` from whichever table they predicted, or null for a name
-// that predicted none of this tournament's groups.
-function knownPredictor(name) {
-    for (const table of standings.stages.flatMap(s => s.tables)) {
-        const found = predictorIn(table, name);
-        if (found) return found;
-    }
-    return null;
 }
 
 // Draw a table with `name`'s picks in its C column, or the community's for null. Only the
@@ -457,7 +444,7 @@ function showPredictor(table, name) {
     card.dataset.table = table.param;
     if (table.prediction) card.querySelector('.card-body').appendChild(table.prediction);
     // The dropdown, where it sits in the card being replaced, goes along.
-    const picker = table.card?.querySelector('#standings-predictor');
+    const picker = table.card?.querySelector('.predictor-picker');
     if (picker) card.querySelector('.standings-head').append(picker);
     if (table.card) {
         setHidden(card, table.card.classList.contains('d-none'));
@@ -468,104 +455,32 @@ function showPredictor(table, name) {
     table.card = card;
 }
 
-// `record` works as in activateTab.
-function selectPredictor(name, record = 'push') {
+// The dropdown at the right end of the open table's title line; one element, moved into
+// whichever card is open. A chosen predictor without picks in this group stays on the
+// button, marked as such, while the table shows the community's order.
+const standingsPicker = createPredictorPicker({label: 'C:'});
+
+function renderStandingsPicker(table) {
+    if (table) table.card.querySelector('.standings-head').append(standingsPicker.el);
+    const shown = table ? predictorIn(table, state.predictor) : null;
+    standingsPicker.render({
+        names: [...(table?.places.keys() ?? [])],
+        shown,
+        absentText: ' · not in this group',
+        title: state.predictor != null && shown == null
+            ? `${state.predictor} didn't predict this group: showing the community's prediction`
+            : 'Whose prediction the C column shows',
+    });
+}
+
+// Show the open table for the page's predictor (state.predictor), after it changed. A
+// no-op until the standings have loaded.
+function refreshStandingsPredictor() {
     const table = tableOf(standings.active);
     if (!table) return;
-    standings.predictor = predictorIn(table, name);
-    showPredictor(table, standings.predictor);
-    renderPredictorPicker(table);
-    if (record) syncUrl(record === 'replace');
+    showPredictor(table, predictorIn(table, state.predictor));
+    renderStandingsPicker(table);
 }
-
-// Fill the dropdown with the open table's predictors; hidden where nobody predicted it.
-// A chosen predictor without picks here stays on the button, marked as such, while the
-// menu checks the community the table falls back to.
-function renderPredictorPicker(table) {
-    const names = [...(table?.places.keys() ?? [])];
-    const shown = table ? predictorIn(table, standings.predictor) : null;
-    const absent = standings.predictor != null && shown == null;
-    const picker = $('standings-predictor');
-    if (table) table.card.querySelector('.standings-head').append(picker);
-    setHidden(picker, !names.length);
-    $('predictor-name').textContent = standings.predictor ?? 'Community';
-    setHidden($('predictor-absent'), !absent);
-    $('predictor-btn').title = absent
-        ? `${standings.predictor} didn't predict this group: showing the community's prediction`
-        : 'Whose prediction the C column shows';
-    $('predictor-list').replaceChildren(...[null, ...names].map(name => {
-        const item = makeEl('button', {
-            className: 'user-dropdown-item predictor-item',
-            textContent: name ?? 'Community',
-            dataset: name == null ? {} : {key: searchKey(name)},
-        });
-        item.setAttribute('role', 'menuitemradio');
-        item.setAttribute('aria-checked', String(name === shown));
-        if (name != null && name === myName) {
-            item.append(makeEl('span', {className: 'leaderboard-you', textContent: 'You'}));
-        }
-        item.addEventListener('click', () => {
-            setPredictorPickerOpen(false);
-            $('predictor-btn').focus();
-            if (name !== standings.predictor) selectPredictor(name);
-        });
-        return item;
-    }));
-    filterPredictors();
-}
-
-// The search box keeps the names holding every typed word; the community always stays.
-function filterPredictors() {
-    const terms = searchKey($('predictor-search').value).split(/\s+/).filter(Boolean);
-    let shown = 0;
-    $('predictor-list').querySelectorAll('.predictor-item[data-key]').forEach(item => {
-        const match = terms.every(t => item.dataset.key.includes(t));
-        setHidden(item, !match);
-        if (match) shown++;
-    });
-    setHidden($('predictor-empty'), shown > 0);
-}
-
-function setPredictorPickerOpen(open) {
-    setHidden($('predictor-menu'), !open);
-    $('predictor-btn').setAttribute('aria-expanded', String(open));
-    if (!open) return;
-    $('predictor-search').value = '';
-    filterPredictors();
-    $('predictor-search').focus();
-}
-
-// Up and down walk the search box and the visible names, Enter in the box takes the first
-// name left, Escape closes the menu back onto its button.
-function bindPredictorPicker() {
-    const picker = $('standings-predictor');
-    const menu = $('predictor-menu');
-    const search = $('predictor-search');
-    const visibleItems = () => [...menu.querySelectorAll('.predictor-item:not(.d-none)')];
-    onClick('predictor-btn', () => setPredictorPickerOpen(menu.classList.contains('d-none')));
-    document.addEventListener('click', e => {
-        if (!picker.contains(e.target)) setPredictorPickerOpen(false);
-    });
-    search.addEventListener('input', filterPredictors);
-    picker.addEventListener('keydown', e => {
-        if (menu.classList.contains('d-none')) return;
-        const stops = [search, ...visibleItems()];
-        const at = stops.indexOf(document.activeElement);
-        if (e.key === 'Escape') {
-            setPredictorPickerOpen(false);
-            $('predictor-btn').focus();
-        } else if (e.key === 'Enter' && e.target === search) {
-            (visibleItems().find(item => item.dataset.key) ?? visibleItems()[0])?.click();
-        } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && at >= 0) {
-            stops[Math.min(Math.max(at + (e.key === 'ArrowDown' ? 1 : -1), 0), stops.length - 1)].focus();
-        } else {
-            return;
-        }
-        e.preventDefault();
-    });
-}
-
-bindPredictorPicker();
 
 // Swiss groups carry no map scores and a tiebreaker-weighted `points` value, so they
 // show W/L only. Draws get a column only where a group actually has some (the crowd's

@@ -70,6 +70,11 @@ const letters = s => s.replace(/\d+/g, '').trim();
 
 // Wildcard stages keep their days to themselves: "Day 1" of a wildcard round robin is
 // its own tab, under a category named after the stage, not part of the leagues' "Day 1".
+// Stage types played as a bracket, not as a round robin: drawn as a bracket in the matches
+// view (bracket.js), predicted as a whole tree, and listed without a pick count in the
+// admin panel. The server's list is BRACKET_TYPES in src/loader.rs.
+const BRACKET_STAGE_TYPES = new Set(['single_elimination', 'double_elimination', 'bracket_groups', 'custom_bracket']);
+
 const hasOwnDays = stage => /wildcard/i.test(stage ?? '');
 // The day (tab) of a section: its round, or "<stage>$<round>" for a stage with its own days.
 const stageDay = (stage, round) => hasOwnDays(stage) ? stage + SECTION_SEP + round : round;
@@ -389,11 +394,12 @@ async function api(url, {method = 'GET', body} = {}) {
         invalidateLoad('me:predictions');
         invalidateLoad('me');
     }
-    // Everyone's standing picks move with this user's own, so neither the standings'
-    // crowd column nor the league leaderboard should keep ranking over the old set.
+    // Everyone's standing and bracket picks move with this user's own, so neither the
+    // standings' crowd column, the community's bracket nor the leaderboards should keep
+    // ranking over the old set.
     if (method === 'POST' && url === '/api/submit') {
         [...dataCache.keys()]
-            .filter(key => key.startsWith('standings-predictions:'))
+            .filter(key => key.startsWith('standings-predictions:') || key.startsWith('bracket-predictions:'))
             .forEach(key => invalidateLoad(key));
     }
     return data;
@@ -439,6 +445,10 @@ const loadStandingPredictions = id =>
     cachedLoad(`standings-predictions:${id}`, () => api(`/api/standings/predictions/${id}`));
 // The logged-in user's name. The header, the "You" marks and the admin panel all want
 // the same answer on one page load.
+// Everyone's bracket picks for one tournament, see /api/bracket/predictions/:id.
+const loadBracketPredictions = id =>
+    cachedLoad(`bracket-predictions:${id}`, () => api(`/api/bracket/predictions/${id}`));
+
 const loadMe = () => cachedLoad('me', () => api('/api/me'));
 
 // ============== Theme ==============

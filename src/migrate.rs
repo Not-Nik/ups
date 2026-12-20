@@ -27,6 +27,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (8, include_str!("../migration/008_refresh_interval.sql")),
     (9, include_str!("../migration/009_force_open.sql")),
     (10, include_str!("../migration/010_claim_window.sql")),
+    (11, include_str!("../migration/011_bracket_predictions.sql")),
 ];
 
 pub async fn migrate(conn: &mut SqliteConnection, db_path: &str) -> Result<()> {
@@ -201,7 +202,8 @@ mod tests {
         .await
         .unwrap();
 
-        apply(&mut migrated, pending(9, MIGRATIONS).unwrap())
+        // Only the script under test: the ones after it need tables this database lacks.
+        apply(&mut migrated, &pending(9, MIGRATIONS).unwrap()[..1])
             .await
             .unwrap();
 

@@ -4,8 +4,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::loader::STANDINGS_TYPES;
-use crate::structures::{Bracket, BracketNode, Match, Player, Stage, Standing, Team, Tournament};
+use crate::loader::{BRACKET_TYPES, STANDINGS_TYPES};
+use crate::predictions::BRACKET_OPEN_SQL;
+use crate::structures::{
+    BracketEntry, BracketNode, Match, Player, Stage, Standing, Team, Tournament,
+};
 use futures_util::stream::BoxStream;
 use futures_util::TryStreamExt;
 use sqlx::{QueryBuilder, SqliteConnection};
@@ -276,7 +279,8 @@ pub async fn get_bracket_nodes(
         "SELECT b.NodeId, b.TournamentID, COALESCE(s.ToornamentId, '') AS StageId,
                 s.Name AS StageName, s.Number AS StageNumber, s.Type AS StageType,
                 g.Name AS GroupName, b.Branch, r.Number AS RoundNumber, b.Position, b.Depth,
-                ta.Name AS TeamA, tb.Name AS TeamB, ta.Logo AS LogoA, tb.Logo AS LogoB, b.ScoreA,
+                ta.Name AS TeamA, tb.Name AS TeamB, b.TeamA AS TeamAId, b.TeamB AS TeamBId,
+                ta.Logo AS LogoA, tb.Logo AS LogoB, b.ScoreA,
                 b.ScoreB, b.SourceTypeA, b.SourceA, b.SourceTypeB, b.SourceB, b.MatchID
          FROM bracket_nodes b
                   JOIN groups g ON g.GroupID = b.GroupID
@@ -303,16 +307,18 @@ pub async fn get_bracket_nodes(
 pub async fn get_brackets(
     conn: &mut MutexGuard<'_, SqliteConnection>,
     tournament_id: u32,
-) -> sqlx::Result<Vec<Bracket>> {
-    let mut bracket_query = sqlx::query_as::<_, Bracket>(
-        "SELECT DISTINCT b.TournamentID, s.Name AS Stage, g.Name AS \"Group\"
+) -> sqlx::Result<Vec<BracketEntry>> {
+    let sql = format!(
+        "SELECT DISTINCT b.TournamentID, s.Name AS Stage, g.Name AS \"Group\", s.StageID,
+                {BRACKET_OPEN_SQL} AS Open
          FROM bracket_nodes b
                   JOIN groups g ON g.GroupID = b.GroupID
                   JOIN stages s ON s.StageID = g.StageID
-         WHERE b.TournamentID = ?",
-    )
-    .bind(tournament_id)
-    .fetch(conn.deref_mut());
+         WHERE b.TournamentID = ?"
+    );
+    let mut bracket_query = sqlx::query_as::<_, BracketEntry>(&sql)
+        .bind(tournament_id)
+        .fetch(conn.deref_mut());
 
     let mut matches = Vec::new();
 
@@ -356,7 +362,8 @@ pub async fn get_standings(
     Ok(standings)
 }
 
-/// The stages of a tournament that have standings, and so take standing predictions.
+/// The stages of a tournament that take predictions of their own: those with standings
+/// (standing predictions) and the brackets (bracket picks).
 pub async fn get_stages(
     conn: &mut MutexGuard<'_, SqliteConnection>,
     tournament_id: u32,
@@ -366,7 +373,11 @@ pub async fn get_stages(
     );
     qb.push_bind(tournament_id);
     qb.push(" AND Type IN (");
-    for (idx, kind) in STANDINGS_TYPES.iter().enumerate() {
+    for (idx, kind) in STANDINGS_TYPES
+        .iter()
+        .chain(BRACKET_TYPES.iter())
+        .enumerate()
+    {
         if idx > 0 {
             qb.push(", ");
         }

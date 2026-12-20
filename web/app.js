@@ -93,7 +93,11 @@ const state = {
     categories: [],  // the last render's labelled tab groups, as {label, name, entries}
     invalidDays: new Set(), // days whose hidden cards hold invalid inputs; drives .invalid-day
     matches: [],
-    brackets: [], // rendered bracket entries {stage, key, nodes} — for the image dialog
+    brackets: [], // rendered bracket entries {stage, key, label, nodes, stage_id, open}
+    // Whose predictions the standings' C column and the brackets' lower boxes show: a
+    // name in its stored spelling, null for the community. See predictor.js.
+    predictor: null,
+    predictorNames: null, // lowercased name -> stored spelling; null until loaded
     scores: {},   // { index: [scoreA, scoreB] } — set only when both inputs are valid ints
     submitted: new Set(),
     pendingIndices() {
@@ -124,7 +128,7 @@ function syncUrl(replace = false) {
     set('view', state.activeView);
     set('tab', state.activeTab && tabParam(state.activeTab));
     set('table', activeStandingsTable());
-    set('predictor', activeStandingsPredictor());
+    set('predictor', state.predictor);
     set('search', state.activeView === 'players' ? $('players-search').value || null : null);
     const query = params.toString();
     history[replace ? 'replaceState' : 'pushState'](null, '', query ? `?${query}` : location.pathname);
@@ -136,9 +140,11 @@ function syncUrl(replace = false) {
 function applyLocation() {
     setRosterSearch('players', urlParams().get('search') ?? '');
     activateView(wantedView(), null);
-    // The standings first: activateWantedTab replaces the URL from the state, which
-    // would otherwise still hold the table and predictor being left.
+    // The predictor and the standings first: activateWantedTab replaces the URL from the
+    // state, which would otherwise still hold the table and predictor being left.
+    state.predictor = wantedPredictor();
     activateWantedStandingsTable();
+    refreshPredictorViews();
     activateWantedTab();
 }
 
@@ -196,6 +202,11 @@ async function loadTournament(id) {
     try {
         const matches = await loadMatches(id);
         const brackets = await loadBrackets(id);
+        // The user's name before the brackets render: their own picks are found by it.
+        if (getToken()) myName = (await tryFetch(loadMe))?.name ?? '';
+        // Before the first render, whose syncUrl writes ?predictor= back from the state.
+        await settlePredictor(id);
+        await loadBracketPicks(id, brackets);
         renderGrid(matches, brackets);
         await loadPastPredictions();
         applyFinalScoreStates();
@@ -219,8 +230,10 @@ const predictionFor = (predicted, actual) =>
 
 const winnerColor = (a, b) => a > b ? 'text-success' : a < b ? 'text-danger' : '';
 
+// "Submit Predictions" is there while something on the page is unsubmitted: match scores
+// and, one per bracket stage, changed bracket picks (bracket-picks.js).
 function updateSubmitAll() {
-    const count = state.pendingIndices().length;
+    const count = state.pendingIndices().length + pendingBracketStages().length;
     $('submit-all-count').textContent = count;
     setHidden($('submit-all-container'), count === 0);
     $('main').classList.toggle('pb-5', count > 0);
@@ -681,9 +694,7 @@ function renderTabs(days, brackets, matches) {
         bracket: true,
         entries: list.map(b => ({
             day: bracketDayKey(b.stage, b.key),
-            // The stage alone names the tab unless it holds more than one bracket — only
-            // then does the group (itself a merge of connected groups) earn a place too.
-            param: `bracket:${stage}${list.length > 1 ? `:${b.key}` : ''}`,
+            param: bracketTabParam(b, brackets),
             text: b.label,
             unfinished: bracketUnfinished(b),
         })),
@@ -902,9 +913,16 @@ async function doSubmit(indices) {
         const [score_a, score_b] = state.scores[i];
         return {id: state.matches[i].id, score_a, score_b};
     });
-    if (await submitWithName({predictions})) {
+    // Changed bracket picks go out in the same request.
+    const brackets = await bracketSubmission();
+    if (!brackets || !(predictions.length || brackets.length)) return;
+    const body = {};
+    if (predictions.length) body.predictions = predictions;
+    if (brackets.length) body.brackets = brackets;
+    if (await submitWithName(body)) {
         predictions.forEach(p => invalidateLoad(`predictions:${p.id}`));
         indices.forEach(markSubmitted);
+        if (brackets.length) await bracketsSubmitted(brackets);
     }
 }
 
@@ -1212,6 +1230,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('tournament-name').textContent = tournament.name;
     document.title = `${tournament.name} – PULOW`;
     // The matches' render settles the tab and replaces the URL with the full view.
+    // The predictor is kept as the URL has it until then (see settlePredictor), so a view
+    // that renders first and syncs the URL doesn't drop it.
+    state.predictor = wantedPredictor();
     setRosterSearch('players', urlParams().get('search') ?? '');
     activateView(wantedView(), null);
     await loadTournament(tournament.tournament_id);

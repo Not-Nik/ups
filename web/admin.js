@@ -212,33 +212,36 @@ async function submitTournament(btn) {
     }
 }
 
-// ============== League predictions ==============
-// One row per stage that has standings: how many places of its groups users predict, and
-// whether its groups keep taking picks after one of their matches has been scored. Save
-// posts every control whose value changed.
+// ============== League and bracket predictions ==============
+// One row per stage that takes predictions of its own. A stage with standings: how many
+// places of its groups users predict, and whether its groups keep taking picks after one
+// of their matches has been scored. A bracket stage: only that switch, for its bracket
+// picks; there is no count to set. Save posts every control whose value changed.
 
 const MAX_PICK_COUNT = 32; // same limit as the server
 
 async function loadPickCounts() {
     const box = $('picks-stages');
     const tid = parseInt($('picks-tournament').value, 10);
-    const stages = isNaN(tid) ? [] : await loadList('Leagues', () => api(`/api/stages/${tid}`),
+    const stages = isNaN(tid) ? [] : await loadList('Leagues and brackets', () => api(`/api/stages/${tid}`),
         [$('picks-stages-status')], loadPickCounts);
     if (stages === undefined) {
         box.replaceChildren(); // the note above says why; drop the previous tournament's rows
         return;
     }
     if (!stages.length) {
-        box.replaceChildren(statusNote('No leagues loaded for this tournament yet.'));
+        box.replaceChildren(statusNote('No leagues or brackets loaded for this tournament yet.'));
         return;
     }
     box.replaceChildren(...stages.map(stage => {
         const id = `picks-stage-${stage.stage_id}`;
+        const bracket = BRACKET_STAGE_TYPES.has(stage.stage_type);
         const row = makeEl('div', {
             className: 'd-flex align-items-center justify-content-between gap-3 mb-2 admin-pick-row',
             dataset: {stage: stage.stage_id, name: stage.name},
         });
-        const input = makeEl('input', {
+        // A bracket is predicted as a whole tree: no pick count, so no input.
+        const input = bracket ? null : makeEl('input', {
             id,
             type: 'number',
             min: 1,
@@ -256,7 +259,9 @@ async function loadPickCounts() {
             role: 'switch',
             className: 'form-check-input admin-force-open',
             checked: stage.force_open,
-            title: 'Keep taking predictions after a match of this league has been scored',
+            title: bracket
+                ? 'Keep taking bracket picks after a match of this bracket has been scored'
+                : 'Keep taking predictions after a match of this league has been scored',
             dataset: {saved: String(stage.force_open)},
         });
         switchBox.append(
@@ -267,9 +272,9 @@ async function loadPickCounts() {
             }),
         );
         row.append(
-            makeEl('label', {htmlFor: id, className: 'text-truncate', textContent: stage.name}),
+            makeEl('label', {htmlFor: input ? id : toggle.id, className: 'text-truncate', textContent: stage.name}),
             switchBox,
-            input,
+            ...(input ? [input] : []),
         );
         return row;
     }));
@@ -279,18 +284,21 @@ async function submitPickCounts(btn) {
     const changed = [];
     for (const row of $('picks-stages').querySelectorAll('.admin-pick-row')) {
         const stage_id = Number(row.dataset.stage);
+        // A bracket's row has no pick count.
         const input = row.querySelector('.admin-pick-count');
-        const pick_count = Number(input.value.trim());
-        if (!Number.isInteger(pick_count) || pick_count < 1 || pick_count > MAX_PICK_COUNT) {
-            toast(`${row.dataset.name}: pick count must be a whole number from 1 to ${MAX_PICK_COUNT}.`);
-            shakeEl(input);
-            input.focus();
-            return;
+        if (input) {
+            const pick_count = Number(input.value.trim());
+            if (!Number.isInteger(pick_count) || pick_count < 1 || pick_count > MAX_PICK_COUNT) {
+                toast(`${row.dataset.name}: pick count must be a whole number from 1 to ${MAX_PICK_COUNT}.`);
+                shakeEl(input);
+                input.focus();
+                return;
+            }
+            if (input.dataset.saved !== String(pick_count)) {
+                changed.push({input, saved: pick_count, url: '/api/stage/picks', body: {stage_id, pick_count}});
+            }
         }
         const toggle = row.querySelector('.admin-force-open');
-        if (input.dataset.saved !== String(pick_count)) {
-            changed.push({input, saved: pick_count, url: '/api/stage/picks', body: {stage_id, pick_count}});
-        }
         if (toggle.dataset.saved !== String(toggle.checked)) {
             changed.push({input: toggle, saved: toggle.checked, url: '/api/stage/open', body: {stage_id, force_open: toggle.checked}});
         }

@@ -3,8 +3,7 @@
 // the same score-box cards as the league view. Data comes from /api/bracket (one
 // fetch per stage+group); structure/edges come from the node `source_*` fields.
 // Loaded after app.js, so it shares its globals (createCard, state, helpers).
-
-const BRACKET_STAGE_TYPES = new Set(['single_elimination', 'double_elimination', 'bracket_groups', 'custom_bracket']);
+// Which stage types are brackets is BRACKET_STAGE_TYPES in common.js.
 
 // The image export hides individual cells/edges via display:none; that resizes cells
 // and would trigger the reflow observer, which rebuilds the SVG and undoes those hides.
@@ -35,21 +34,33 @@ const bracketGroupLabel = group => GROUP_ABBR[group] ?? group;
 // Fetch the list of bracket (stage, group) pairs for one tournament from
 // /api/brackets/:id, then each one's nodes. Using the dedicated list (not the match
 // feed) means all-TBD brackets — ones with no predictable match yet, like an undrawn
-// Playoffs — still get a tab.
-async function loadBrackets(tournamentId) {
+// Playoffs — still get a tab. Loaded once per page, for the matches view and the bracket
+// leaderboard alike.
+const loadBrackets = tournamentId => cachedLoad(`brackets:${tournamentId}`, () => fetchBrackets(tournamentId));
+
+async function fetchBrackets(tournamentId) {
     const pairs = await tryFetch(() => api(`/api/brackets/${tournamentId}`));
     if (!pairs || !pairs.length) return [];
     const out = [];
-    await Promise.all(pairs.map(async ({stage, group}) => {
+    const partial = new Set(); // stages a group of which failed to load
+    await Promise.all(pairs.map(async ({stage, group, stage_id, open}) => {
         const nodes = await tryFetch(() => api(`/api/bracket?tournament_id=${tournamentId}`
             + `&stage=${encodeURIComponent(stage)}&group=${encodeURIComponent(group)}`));
+        if (nodes === undefined) partial.add(stage_id);
         if (nodes && nodes.length) {
             // Toornament's custom_bracket stages send branch as "WB"/"LB"; elimination
             // stages send lowercase. Normalize so BRANCH_RANK/BRANCH_LABEL always match.
             for (const n of nodes) if (n.branch) n.branch = n.branch.toLowerCase();
-            out.push({stage, group, nodes});
+            // stage_id and open are the stage's: what its bracket picks are submitted
+            // under, and whether it still takes them (bracket-picks.js).
+            out.push({stage, group, nodes, stage_id, open});
         }
     }));
+    // Bracket picks are stored and replaced per stage. A stage only part of which is on
+    // the page takes none here: submitting the part that loaded would delete the rest.
+    out.forEach(b => {
+        if (partial.has(b.stage_id)) b.open = false;
+    });
     out.sort((a, b) =>
         (a.nodes[0].stage_number - b.nodes[0].stage_number) || a.group.localeCompare(b.group));
     return mergeConnected(out);
@@ -59,7 +70,7 @@ async function loadBrackets(tournamentId) {
 // bracket split across groups (e.g. a double-elim's Winners/Losers Bracket, where the
 // losers' slots are fed by the winners') is shown as a single connected tree. Groups
 // with no cross-group edges stay as their own tab. Returns entries with a unique
-// `key` (for the day key) and a display `label`.
+// `key` (for the day key) and a display `label`, plus the stage's `stage_id` and `open`.
 function mergeConnected(brackets) {
     const byStage = new Map();
     for (const b of brackets) pushTo(byStage, b.stage, b);
@@ -84,19 +95,30 @@ function mergeConnected(brackets) {
             const members = idxs.sort((a, b) => a - b).map(i => list[i]);
             if (members.length === 1) {
                 const b = members[0];
-                out.push({stage, key: b.group, label: bracketGroupLabel(b.group), nodes: b.nodes});
+                out.push({
+                    stage, key: b.group, label: bracketGroupLabel(b.group), nodes: b.nodes,
+                    stage_id: b.stage_id, open: b.open,
+                });
             } else {
                 out.push({
                     stage,
                     key: members.map(m => m.group).join('|'),
                     label: 'Bracket',
                     nodes: members.flatMap(m => m.nodes),
+                    stage_id: members[0].stage_id,
+                    open: members[0].open,
                 });
             }
         }
     }
     return out;
 }
+
+// URL form of a bracket's tab (?tab=): the stage alone names it unless the stage holds
+// more than one bracket; only then does the group (itself a merge of connected groups)
+// earn a place too. `brackets` are all of the tournament's.
+const bracketTabParam = (bracket, brackets) =>
+    `bracket:${bracket.stage}${brackets.filter(b => b.stage === bracket.stage).length > 1 ? `:${bracket.key}` : ''}`;
 
 // ============== Layout ==============
 // The edge slots bracketLayout worked out per bracket (its nodes array).
@@ -107,10 +129,13 @@ const slotCache = new WeakMap();
 // Plain data only — no phase touches the document.
 // `expanded` maps a node id to extra pixels (an open predictions panel); those cards
 // push everything below them down so nothing overlaps. Empty = the base layout.
-function bracketLayout(nodes, expanded = new Map()) {
+// `pad` is the room every card gets above and below itself for its pick boxes
+// (bracket-picks.js): rows move that much further apart and each card sits `pad.top`
+// lower, so a position is still its card's top and the edges still meet its score box.
+function bracketLayout(nodes, expanded = new Map(), pad = {top: 0, bottom: 0}) {
     const L = bracketGraph(nodes);
     assignColumns(L);
-    assignRows(L, expanded);
+    assignRows(L, expanded, pad);
     routeEdges(L);
     resolveSlots(L);
 
@@ -168,9 +193,10 @@ function assignColumns(L) {
 
 // Phase 3 — rows: each node at the average height of its same-branch feeders, an open
 // panel pushing down everything below it, and each branch's band from the result.
-function assignRows(L, expanded) {
+function assignRows(L, expanded, pad) {
     const col = L.col;
     const labelTop = L.multiBranch ? LABEL_H : 0;
+    const stride = ROW_STRIDE + pad.top + pad.bottom;
     const pos = new Map();
     const branchInfo = [];
     let yBase = 0;
@@ -205,12 +231,12 @@ function assignRows(L, expanded) {
             const c = col.get(n.node_id);
             pos.set(n.node_id, {
                 x: LEFT_PAD + c * COL_STRIDE,
-                y: yBase + labelTop + rowOf.get(n.node_id) * ROW_STRIDE,
+                y: yBase + labelTop + pad.top + rowOf.get(n.node_id) * stride,
                 col: c, branch,
             });
         }
         branchInfo.push({branch, label: BRANCH_LABEL[branch] ?? ''});
-        yBase += labelTop + (maxRow + 1) * ROW_STRIDE + BRANCH_GAP;
+        yBase += labelTop + (maxRow + 1) * stride + BRANCH_GAP;
     }
 
     // Expansion: push every card below an expanded one down by its extra height, then
@@ -230,8 +256,8 @@ function assignRows(L, expanded) {
         const bn = L.nodes.filter(n => (n.branch ?? '') === branch);
         const tops = bn.map(n => pos.get(n.node_id).y);
         const bottoms = bn.map(n => pos.get(n.node_id).y + heightOf(n.node_id));
-        return {branch, label, top: Math.min(...tops) - labelTop,
-            bottom: Math.max(...bottoms) + (ROW_STRIDE - CARD_H)};
+        return {branch, label, top: Math.min(...tops) - labelTop - pad.top,
+            bottom: Math.max(...bottoms) + pad.bottom + (ROW_STRIDE - CARD_H)};
     });
 }
 
@@ -559,10 +585,11 @@ const edgesHTML = edges => edges.map(e =>
 
 // Build the whole bracket block (one stage+group), tagged with its day key so
 // activateTab shows/hides it as a unit.
-function renderBracketBlock({stage, key, nodes}) {
+function renderBracketBlock(bracket) {
+    const {stage, key, nodes} = bracket;
     const dayKey = bracketDayKey(stage, key);
     const block = makeEl('div', {className: 'bracket-block', dataset: {day: dayKey}});
-    const L = bracketLayout(nodes);
+    const L = bracketLayout(nodes, new Map(), bracketPad(bracket));
 
     const canvas = makeEl('div', {className: 'bracket-canvas'});
     canvas.style.width = `${L.width}px`;
@@ -622,7 +649,8 @@ function renderBracketBlock({stage, key, nodes}) {
             const extra = panel ? panel.offsetHeight : 0;
             if (extra > 1) expanded.set(id, extra);
         }
-        const R = bracketLayout(nodes, expanded);
+        // The pad is asked for anew: pick boxes come and go with the picks.
+        const R = bracketLayout(nodes, expanded, bracketPad(bracket));
         for (const [id, cell] of cellByNode) cell.style.top = `${R.pos.get(id).y}px`;
         for (const s of R.sections) labelByBranch.get(s.branch)?.style.setProperty('top', `${s.top}px`);
         svg.innerHTML = edgesHTML(R.edges);
@@ -635,5 +663,7 @@ function renderBracketBlock({stage, key, nodes}) {
     cellByNode.forEach(cell => observer.observe(cell));
 
     block.appendChild(canvas);
+    // The pick boxes on the cells, the bar above the canvas and "Your order" under it.
+    decorateBracketBlock(block, bracket, cellByNode, relayout);
     return block;
 }

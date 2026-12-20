@@ -17,8 +17,9 @@ use crate::matches::{
     set_stage_force_open, set_stage_pick_count,
 };
 use crate::predictions::{
-    count_group_tournament_teams, get_group_picking, get_predictions, get_standing_predictions,
-    get_user_predictions, set_prediction, set_standing_prediction,
+    bracket_picks_fit, count_group_tournament_teams, get_bracket_predictions, get_bracket_stage,
+    get_group_picking, get_predictions, get_stage_nodes, get_standing_predictions,
+    get_user_predictions, set_bracket_prediction, set_prediction, set_standing_prediction,
 };
 use crate::structures::*;
 
@@ -499,6 +500,12 @@ pub async fn submit(
             open_standings.push(standing);
         }
     }
+    let mut open_brackets = Vec::new();
+    for bracket in &submission.brackets {
+        if check_bracket_prediction(&mut conn_lock, bracket).await? {
+            open_brackets.push(bracket);
+        }
+    }
 
     let (name, token) = if let Some(auth) = auth {
         let token = auth.strip_prefix("Bearer ").ok_or(BadRequest)?;
@@ -581,6 +588,13 @@ pub async fn submit(
         wrote = true;
     }
 
+    for bracket in open_brackets {
+        set_bracket_prediction(&mut conn_lock, &name, bracket.stage_id, &bracket.picks)
+            .await
+            .map_err(|_| warp::reject::custom(InternalError))?;
+        wrote = true;
+    }
+
     // A prediction made with the account restarts its claim window.
     if wrote {
         touch_account(&mut conn_lock, &name)
@@ -598,6 +612,48 @@ pub async fn standing_predictions(
     let mut conn_lock = conn.lock().await;
 
     let predictions = get_standing_predictions(&mut conn_lock, tournament_id)
+        .await
+        .map_err(|_| warp::reject::custom(InternalError))?;
+
+    Ok(warp::reply::json(&predictions))
+}
+
+/// Reject a bracket prediction for a stage that isn't a bracket, or whose picks don't
+/// make a tree its nodes allow; `Ok(false)` when the stage no longer takes picks, so the
+/// entry is skipped like a prediction for a scored match would be. A locked stage is
+/// skipped before its picks are looked at: the results that locked it also changed the
+/// teams its slots hold, and picks made before them are late, not malformed.
+async fn check_bracket_prediction(
+    conn: &mut MutexGuard<'_, SqliteConnection>,
+    submission: &BracketSubmission,
+) -> Result<bool, warp::Rejection> {
+    let Some(open) = get_bracket_stage(conn, submission.stage_id)
+        .await
+        .map_err(|_| warp::reject::custom(InternalError))?
+    else {
+        Err(warp::reject::custom(BadRequest))?
+    };
+    if !open {
+        return Ok(false);
+    }
+
+    let nodes = get_stage_nodes(conn, submission.stage_id)
+        .await
+        .map_err(|_| warp::reject::custom(InternalError))?;
+    if !bracket_picks_fit(&nodes, &submission.picks) {
+        Err(warp::reject::custom(BadRequest))?
+    }
+
+    Ok(true)
+}
+
+pub async fn bracket_predictions(
+    tournament_id: u32,
+    conn: Arc<Mutex<SqliteConnection>>,
+) -> Result<impl warp::Reply, warp::Rejection> {
+    let mut conn_lock = conn.lock().await;
+
+    let predictions = get_bracket_predictions(&mut conn_lock, tournament_id)
         .await
         .map_err(|_| warp::reject::custom(InternalError))?;
 
@@ -875,6 +931,202 @@ mod tests {
         Arc::new(Mutex::new(conn))
     }
 
+    async fn bracket_db() -> Arc<Mutex<SqliteConnection>> {
+        let db = db().await;
+        sqlx::raw_sql(crate::predictions::BRACKET_FIXTURE)
+            .execute(&mut *db.lock().await)
+            .await
+            .unwrap();
+        db
+    }
+
+    fn pick(node: &str, winner: u64, loser: u64) -> BracketPick {
+        BracketPick {
+            node_id: node.into(),
+            winner,
+            loser,
+        }
+    }
+
+    /// A whole tree on the fixture: A and C win the first round, A the final.
+    fn valid_picks() -> Vec<BracketPick> {
+        vec![
+            pick("n1", 1, 2),
+            pick("n2", 3, 4),
+            pick("n3", 1, 3),
+            pick("n4", 4, 2),
+        ]
+    }
+
+    /// Submits `picks` for one stage, as `name` (creating the account) or with a token.
+    async fn submit_brackets(
+        db: &Arc<Mutex<SqliteConnection>>,
+        name: Option<&str>,
+        token: Option<&str>,
+        stage_id: u64,
+        picks: Vec<BracketPick>,
+    ) -> Result<(), warp::Rejection> {
+        let submission = Submission {
+            name: name.map(Into::into),
+            predictions: Vec::new(),
+            standings: Vec::new(),
+            brackets: vec![BracketSubmission { stage_id, picks }],
+        };
+        let auth = token.map(|token| format!("Bearer {token}"));
+        submit(submission, auth, db.clone()).await.map(|_| ())
+    }
+
+    async fn stored_picks(db: &Arc<Mutex<SqliteConnection>>, name: &str) -> Vec<(String, i64, i64)> {
+        let mut conn = db.lock().await;
+        sqlx::query_as(
+            "SELECT NodeId, Winner, Loser FROM bracket_predictions WHERE Name = ? ORDER BY NodeId",
+        )
+        .bind(name)
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap()
+    }
+
+    async fn run(db: &Arc<Mutex<SqliteConnection>>, sql: &str) {
+        sqlx::raw_sql(sql)
+            .execute(&mut *db.lock().await)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_bracket_submission_replaces_the_stages_picks() {
+        let db = bracket_db().await;
+        let token = sign_up(&db, "Ann").await;
+
+        submit_brackets(&db, None, Some(&token), 1, valid_picks())
+            .await
+            .unwrap();
+        assert_eq!(
+            stored_picks(&db, "Ann").await,
+            [
+                ("n1".to_string(), 1, 2),
+                ("n2".to_string(), 3, 4),
+                ("n3".to_string(), 1, 3),
+                ("n4".to_string(), 4, 2)
+            ]
+        );
+
+        submit_brackets(&db, None, Some(&token), 1, vec![pick("n1", 2, 1)])
+            .await
+            .unwrap();
+        assert_eq!(stored_picks(&db, "Ann").await, [("n1".to_string(), 2, 1)]);
+
+        submit_brackets(&db, None, Some(&token), 1, Vec::new())
+            .await
+            .unwrap();
+        assert!(stored_picks(&db, "Ann").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_bracket_submission_restarts_the_claim_window() {
+        let db = bracket_db().await;
+        let token = sign_up(&db, "Ann").await;
+        expire(&db, "Ann").await;
+
+        submit_brackets(&db, None, Some(&token), 1, valid_picks())
+            .await
+            .unwrap();
+
+        // The name is in use again, so nobody else gets it.
+        assert!(!submit_name(&db, "ann").await);
+    }
+
+    #[tokio::test]
+    async fn a_locked_bracket_is_skipped() {
+        let db = bracket_db().await;
+        let token = sign_up(&db, "Ann").await;
+        run(&db, "UPDATE bracket_nodes SET ScoreA = 3, ScoreB = 0 WHERE NodeId = 'n1'").await;
+
+        submit_brackets(&db, None, Some(&token), 1, valid_picks())
+            .await
+            .unwrap();
+        assert!(stored_picks(&db, "Ann").await.is_empty());
+
+        run(&db, "UPDATE stages SET ForceOpen = 1 WHERE StageID = 1").await;
+        submit_brackets(&db, None, Some(&token), 1, valid_picks())
+            .await
+            .unwrap();
+        assert_eq!(stored_picks(&db, "Ann").await.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_bad_bracket_is_refused_before_an_account_exists() {
+        let db = bracket_db().await;
+        let unfit = vec![pick("n1", 1, 2), pick("n2", 3, 4), pick("n3", 1, 4)];
+
+        for (stage, picks) in [(99, valid_picks()), (2, valid_picks()), (1, unfit)] {
+            let refused = submit_brackets(&db, Some("new"), None, stage, picks)
+                .await
+                .unwrap_err();
+            assert!(refused.find::<BadRequest>().is_some(), "stage {stage}: {refused:?}");
+        }
+
+        assert!(stored_picks(&db, "new").await.is_empty());
+        assert_eq!(rows(&db, "users", "new").await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_first_bracket_submission_creates_the_account() {
+        let db = bracket_db().await;
+
+        submit_brackets(&db, Some("new"), None, 1, valid_picks())
+            .await
+            .unwrap();
+
+        assert_eq!(stored_picks(&db, "new").await.len(), 4);
+        assert_eq!(rows(&db, "users", "new").await, 1);
+    }
+
+    #[tokio::test]
+    async fn deleting_an_account_drops_its_bracket_picks() {
+        let db = bracket_db().await;
+        run(&db, "PRAGMA foreign_keys = ON").await;
+        let token = sign_up(&db, "Ann").await;
+        submit_brackets(&db, None, Some(&token), 1, valid_picks())
+            .await
+            .unwrap();
+
+        delete_account(&mut db.lock().await, &"Ann".into())
+            .await
+            .unwrap();
+
+        assert!(stored_picks(&db, "Ann").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn bracket_nodes_carry_team_ids() {
+        let db = bracket_db().await;
+        let mut conn = db.lock().await;
+
+        let nodes = get_bracket_nodes(&mut conn, 1, "Playoffs".into(), "Main".into())
+            .await
+            .unwrap();
+
+        let ids = |id: &str| {
+            let n = nodes.iter().find(|n| n.node_id == id).unwrap();
+            (n.team_a_id, n.team_b_id)
+        };
+        assert_eq!(ids("n1"), (Some(1), Some(2)));
+        assert_eq!(ids("n3"), (None, None));
+    }
+
+    #[tokio::test]
+    async fn stages_list_includes_bracket_stages() {
+        let db = bracket_db().await;
+        let mut conn = db.lock().await;
+
+        let stages = get_stages(&mut conn, 1).await.unwrap();
+
+        let names: Vec<&str> = stages.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Playoffs", "Liga"]);
+    }
+
     /// Submits nothing for `name`. Whether the account behind the name is created, handed
     /// over or refused is what the three outcomes here are about; what is predicted is not.
     async fn submit_name(db: &Arc<Mutex<SqliteConnection>>, name: &str) -> bool {
@@ -882,6 +1134,7 @@ mod tests {
             name: Some(name.into()),
             predictions: Vec::new(),
             standings: Vec::new(),
+            brackets: Vec::new(),
         };
         match submit(submission, None, db.clone()).await {
             Ok(reply) => {

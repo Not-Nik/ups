@@ -98,6 +98,10 @@ struct Opponent {
     // See scores() for how a forfeit is stored.
     #[serde(default)]
     forfeit: bool,
+    // "win", "loss" or "draw" once the match is decided. Usually it comes with a score;
+    // a result somebody entered by hand has none, see scores().
+    #[serde(default)]
+    result: Option<String>,
     #[serde(rename = "sourceType")]
     source_type: Option<String>,
     #[serde(rename = "sourceNode")]
@@ -365,7 +369,8 @@ struct HeldPrediction {
 
 /// Delete the matches under one group or round, or a single match (`column` is GroupID,
 /// RoundID or MatchID), with the bracket nodes there and their predictions, which are
-/// added to `held`. Nodes point at matches, so they go first.
+/// added to `held`. Nodes point at matches, so they go first, and the bracket picks on
+/// them with them (nothing ties a pick to its node but the id, see bracket_predictions).
 async fn delete_matches_under(
     conn: &mut SqliteConnection,
     column: &str,
@@ -385,6 +390,8 @@ async fn delete_matches_under(
     held.extend(predictions);
 
     for sql in [
+        "DELETE FROM bracket_predictions WHERE NodeId IN \
+         (SELECT NodeId FROM bracket_nodes WHERE {column} = ?)",
         "DELETE FROM bracket_nodes WHERE {column} = ?",
         "DELETE FROM predictions WHERE MatchID IN (SELECT MatchID FROM matches WHERE {column} = ?)",
         "DELETE FROM matches WHERE {column} = ?",
@@ -468,10 +475,12 @@ async fn prune_tree(
         .iter()
         .filter(|id| !nodes.contains(id.as_str()))
     {
-        sqlx::query("DELETE FROM bracket_nodes WHERE NodeId = ?")
-            .bind(node)
-            .execute(&mut *conn)
-            .await?;
+        for sql in [
+            "DELETE FROM bracket_predictions WHERE NodeId = ?",
+            "DELETE FROM bracket_nodes WHERE NodeId = ?",
+        ] {
+            sqlx::query(sql).bind(node).execute(&mut *conn).await?;
+        }
         let match_id: Option<i64> =
             sqlx::query_scalar("SELECT MatchID FROM matches WHERE ToornamentId = ?")
                 .bind(node)
@@ -757,7 +766,8 @@ async fn dropped_teams(
 /// Hand what refers to a dropped team over to the team that replaced it: the one team
 /// toornament still has under the same name, as when a team signs up again. Runs before
 /// the matches are written, so a match toornament moved to the new team already has it
-/// and keeps its predictions (see sync_predictions); users' league picks move along. Where
+/// and keeps its predictions (see sync_predictions); users' league and bracket picks move
+/// along. Where
 /// the new team already has a standings row or a user's pick in a group, that one stays
 /// and the old team's goes.
 async fn merge_replaced_teams(
@@ -790,6 +800,8 @@ async fn merge_replaced_teams(
             "UPDATE matches SET TeamB = ?1 WHERE TeamB = ?2",
             "UPDATE bracket_nodes SET TeamA = ?1 WHERE TeamA = ?2",
             "UPDATE bracket_nodes SET TeamB = ?1 WHERE TeamB = ?2",
+            "UPDATE bracket_predictions SET Winner = ?1 WHERE Winner = ?2",
+            "UPDATE bracket_predictions SET Loser = ?1 WHERE Loser = ?2",
             "UPDATE OR IGNORE standings SET TeamID = ?1 WHERE TeamID = ?2",
             "DELETE FROM standings WHERE TeamID = ?2",
             "UPDATE OR IGNORE standing_predictions SET TeamID = ?1 WHERE TeamID = ?2",
@@ -808,7 +820,8 @@ async fn merge_replaced_teams(
 
 /// Delete the teams toornament dropped, with their lineups. Runs last, once this refresh
 /// has rewritten what refers to teams. A dropped team still in a match, a bracket slot, a
-/// standings row or a league pick stays, since those rows need it, and is logged.
+/// standings row, a league pick or a bracket pick stays, since those rows need it, and is
+/// logged.
 async fn delete_dropped_teams(
     conn: &mut SqliteConnection,
     tournament_id: i64,
@@ -821,7 +834,8 @@ async fn delete_dropped_teams(
             "SELECT EXISTS (SELECT 1 FROM matches WHERE TeamA = ?1 OR TeamB = ?1) \
              OR EXISTS (SELECT 1 FROM bracket_nodes WHERE TeamA = ?1 OR TeamB = ?1) \
              OR EXISTS (SELECT 1 FROM standings WHERE TeamID = ?1) \
-             OR EXISTS (SELECT 1 FROM standing_predictions WHERE TeamID = ?1)",
+             OR EXISTS (SELECT 1 FROM standing_predictions WHERE TeamID = ?1) \
+             OR EXISTS (SELECT 1 FROM bracket_predictions WHERE Winner = ?1 OR Loser = ?1)",
         )
         .bind(team)
         .fetch_one(&mut *conn)
@@ -895,10 +909,21 @@ fn opponent_team(opponent: &Opponent, ids: &Ids) -> Option<i64> {
 /// forfeited and 0 for the other, whatever score toornament gives it: the match counts
 /// as decided, and no prediction (never negative) can match it exactly. A double
 /// forfeit has no winner, so it keeps the feed's scores.
+/// A win entered by hand comes without a score and without the forfeit flag: only one
+/// side's `result` says "win". It is stored like a forfeit by the other side, so the
+/// match is decided here too.
 fn scores(a: &Opponent, b: &Opponent) -> (Option<i64>, Option<i64>) {
+    let won = |o: &Opponent| o.result.as_deref() == Some("win");
     match (a.forfeit, b.forfeit) {
         (true, false) => (Some(-1), Some(0)),
         (false, true) => (Some(0), Some(-1)),
+        (false, false) if a.score.is_none() && b.score.is_none() && won(a) != won(b) => {
+            if won(a) {
+                (Some(0), Some(-1))
+            } else {
+                (Some(-1), Some(0))
+            }
+        }
         _ => (a.score, b.score),
     }
 }
@@ -1704,6 +1729,113 @@ mod tests {
         assert_eq!(players, [(1, "Ana".into()), (2, "Bo".into())]);
     }
 
+    async fn add_pick(conn: &mut SqliteConnection, node: &str, winner: i64, loser: i64) {
+        sqlx::query(
+            "INSERT INTO bracket_predictions (Name, NodeId, Winner, Loser) VALUES ('fan', ?, ?, ?)",
+        )
+        .bind(node)
+        .bind(winner)
+        .bind(loser)
+        .execute(conn)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn refresh_keeps_the_picks_on_its_nodes() {
+        let mut conn = db_with_old_bracket().await;
+        add_pick(&mut conn, "n-old", 1, 2).await;
+        // The feed lists the same node again; its row is rewritten.
+        let node: RawNode = serde_json::from_str(
+            r#"{"id": "n-old", "number": 1, "depth": 1, "branch": null,
+                "opponents": [{"participant": null, "score": null}, {"participant": null, "score": null}],
+                "group": {"id": "g-old"}, "round": {"id": "r-old"}}"#,
+        )
+        .unwrap();
+        let mut ids = Ids::default();
+        ids.groups.insert("g-old".into(), 1);
+        ids.rounds.insert("r-old".into(), 1);
+
+        upsert_bracket_nodes(&mut conn, 1, &[node], &ids)
+            .await
+            .unwrap();
+
+        assert_eq!(count(&mut conn, "bracket_nodes").await, 1);
+        assert_eq!(count(&mut conn, "bracket_predictions").await, 1);
+    }
+
+    #[tokio::test]
+    async fn regenerated_bracket_drops_the_picks_on_the_old_nodes() {
+        let mut conn = db_with_old_bracket().await;
+        add_pick(&mut conn, "n-old", 1, 2).await;
+        let feed = feed(&[("g-new", 1)]);
+
+        prune_tree(&mut conn, 1, &feed).await.unwrap();
+
+        assert_eq!(count(&mut conn, "bracket_nodes").await, 0);
+        assert_eq!(count(&mut conn, "bracket_predictions").await, 0);
+    }
+
+    #[tokio::test]
+    async fn node_dropped_from_a_kept_group_drops_its_picks() {
+        let mut conn = db_with_old_bracket().await;
+        add_pick(&mut conn, "n-old", 1, 2).await;
+        let mut feed = feed(&[("g-old", 1)]);
+        feed.rounds.push(RawRound {
+            id: "r-old".into(),
+            number: 1,
+            name: "R1".into(),
+            status: None,
+            group: node_ref("g-old"),
+        });
+
+        prune_tree(&mut conn, 1, &feed).await.unwrap();
+
+        assert_eq!(count(&mut conn, "rounds").await, 1);
+        assert_eq!(count(&mut conn, "bracket_predictions").await, 0);
+    }
+
+    #[tokio::test]
+    async fn team_signed_up_again_takes_over_bracket_picks() {
+        let mut conn = db_with_teams().await;
+        let (feed, ids) = feed_with_current_teams();
+        // Old Mia to beat Rival in one slot, and to lose to Rival in another.
+        add_pick(&mut conn, "n1", 11, 13).await;
+        add_pick(&mut conn, "n2", 13, 11).await;
+
+        merge_replaced_teams(&mut conn, 1, &feed, &ids)
+            .await
+            .unwrap();
+
+        let picks: Vec<(String, i64, i64)> =
+            sqlx::query_as("SELECT NodeId, Winner, Loser FROM bracket_predictions ORDER BY NodeId")
+                .fetch_all(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!(
+            picks,
+            [("n1".to_string(), 12, 13), ("n2".to_string(), 13, 12)]
+        );
+    }
+
+    #[tokio::test]
+    async fn dropped_team_named_by_a_bracket_pick_stays() {
+        let mut conn = db_with_teams().await;
+        let (feed, ids) = feed_with_current_teams();
+        // Gone is in nobody's match, but somebody picked it to lose a slot.
+        add_pick(&mut conn, "n1", 13, 10).await;
+
+        merge_replaced_teams(&mut conn, 1, &feed, &ids)
+            .await
+            .unwrap();
+        delete_dropped_teams(&mut conn, 1, &feed, &ids)
+            .await
+            .unwrap();
+
+        assert!(team_ids(&mut conn).await.contains(&10));
+        assert_eq!(count(&mut conn, "bracket_predictions").await, 1);
+    }
+
     fn opponents(json: &str) -> Vec<Opponent> {
         serde_json::from_str(json).unwrap()
     }
@@ -1734,6 +1866,30 @@ mod tests {
         let o = opponents(
             r#"[{"score": null, "forfeit": true}, {"score": null, "forfeit": true}]"#,
         );
+        assert_eq!(scores(&o[0], &o[1]), (None, None));
+    }
+
+    #[test]
+    fn result_without_a_score_is_stored_like_a_forfeit() {
+        // As toornament sends a result somebody entered by hand (T1 Relegation, LB Round 1).
+        let o = opponents(
+            r#"[{"score": null, "forfeit": false, "result": "loss"},
+                {"score": null, "forfeit": false, "result": "win"}]"#,
+        );
+        assert_eq!(scores(&o[0], &o[1]), (Some(-1), Some(0)));
+        assert_eq!(scores(&o[1], &o[0]), (Some(0), Some(-1)));
+    }
+
+    #[test]
+    fn result_next_to_a_score_keeps_the_score() {
+        let o = opponents(r#"[{"score": 3, "result": "win"}, {"score": 1, "result": "loss"}]"#);
+        assert_eq!(scores(&o[0], &o[1]), (Some(3), Some(1)));
+    }
+
+    #[test]
+    fn two_wins_have_no_score() {
+        let o =
+            opponents(r#"[{"score": null, "result": "win"}, {"score": null, "result": "win"}]"#);
         assert_eq!(scores(&o[0], &o[1]), (None, None));
     }
 

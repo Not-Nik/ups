@@ -269,6 +269,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and(conn.clone())
         .and_then(endpoints::standing_predictions);
 
+    let bracket_predictions = warp::path!("api" / "bracket" / "predictions" / u32)
+        .and(rate_limit.clone())
+        .and(warp::get())
+        .and(conn.clone())
+        .and_then(endpoints::bracket_predictions);
+
     let submit = warp::path!("api" / "submit")
         .and(rate_limit.clone())
         .and(warp::post())
@@ -347,6 +353,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .or(multi_prediction)
         .or(user_predictions)
         .or(standing_predictions)
+        .or(bracket_predictions)
         .boxed()
         .or(submit)
         .or(login)

@@ -30,11 +30,20 @@ Vanilla HTML/CSS/JS, **no build step**. Files are served as-is.
   time under a heading per stage and group, the add form's score boxes and FF toggles filled from the stored score;
   one Save posts only the changed rows to `/api/match/score`, both scores or neither, emptying both clears the
   score; switching day or tournament drops unsaved edits, a reload of the open day keeps them), set each league stage's pick count
-  and whether its groups stay predictable after their first result, each tournament's refresh interval,
+  and whether its groups stay predictable after their first result (bracket stages are listed there too, with that
+  switch alone: it keeps their brackets taking bracket picks), each tournament's refresh interval,
   and release a passwordless account so its name can be claimed again
   (login-gated, admin-only)
 - `app.js` — all tournament-page logic except the standings and the brackets
+- `predictor.js` — whose predictions are shown next to the real thing: the page-wide `state.predictor` behind
+  `?predictor=`, the names it accepts, and the dropdown (`createPredictorPicker`) the standings and the brackets each
+  hold one of; loaded after app.js
+- `bracket-order.js` — what follows from bracket picks, as plain data with no DOM and no other file's names (so it
+  can be loaded alone and checked from Node): the final order a bracket's shape defines, who picks or results put
+  on which place, the community's bracket, the score
 - `bracket.js` — the bracket sections of the matches view; loaded after app.js and shares its globals
+- `bracket-picks.js` — predicting a whole bracket: the pick boxes above and below a bracket's matches, the bar over
+  its canvas (whose picks) and "Your order" under it; loaded after bracket.js, which calls into it
 - `standings.js` — the Standings view (tables from `/api/standings/:id`)
 - `roster.js` — the searchable Teams and Players views
 - `leaderboard.js` — the Leaderboard view (ranked from matches + predictions on the client)
@@ -78,29 +87,30 @@ All JSON. Auth via `Authorization: Bearer <token>`.
 | GET    | `/api/tournaments`     | -    | Array of `{tournament_id, name, toornament_id, refresh_interval}` — drives the landing grid. `refresh_interval` is in seconds |
 | GET    | `/api/matches/:id`     | -    | Matches for one tournament; each has `id`, `team_a/b`, `logo_a/b`, `score_a/b` (nullable). Also triggers a toornament refresh (max once per the tournament's `refresh_interval`, 6 h by default) and answers `X-Refreshing: 1` while one runs |
 | GET    | `/api/match?ids=1,2,3` | -    | Matches by comma-separated id list; used by me.html for the user's prediction history       |
-| GET    | `/api/brackets/:id`    | -    | `{tournament_id, stage, group}` pairs of one tournament's bracket stages                     |
-| GET    | `/api/bracket`         | -    | `?tournament_id=&stage=&group=` — one bracket's nodes: `{node_id, stage_number, stage_type, group_name, branch, round_number, position, depth, team_a/b?, logo_a/b?, score_a/b?, match_id?}` plus `source_a/b`, the feeding nodes, each with a `source_type_a/b` of `"winner"` or `"loser"` — that pair is what draws the edges, and `match_id` is null for a slot with no predictable match |
+| GET    | `/api/brackets/:id`    | -    | `{tournament_id, stage, group, stage_id, open}` pairs of one tournament's bracket stages. `stage_id` is what a `/api/submit` brackets entry takes; `open` says the stage still takes bracket picks: none of its nodes, and none of the matches linked to them, has a score, or the stage is forced open. One result anywhere in a stage locks all of its brackets |
+| GET    | `/api/bracket`         | -    | `?tournament_id=&stage=&group=` — one bracket's nodes: `{node_id, stage_number, stage_type, group_name, branch, round_number, position, depth, team_a/b?, team_a_id/team_b_id?, logo_a/b?, score_a/b?, match_id?}` (the ids are `/api/teams/:id`'s, what bracket picks name teams by) plus `source_a/b`, the feeding nodes, each with a `source_type_a/b` of `"winner"` or `"loser"` — that pair is what draws the edges, and `match_id` is null for a slot with no predictable match |
 | GET    | `/api/standings/:id`   | -    | Current table of every league/swiss/pools group of one tournament, sorted by stage, group, then `position`. Triggers the same refresh as `/api/matches/:id` and answers `X-Refreshing` the same way. Every row carries its group's `group_id`, `open` (no match of the group has a score yet, or its stage is forced open, so it still takes predictions) and `pick_count` (how many places users predict, from its stage) |
-| GET    | `/api/stages/:id`      | -    | The stages of one tournament that have standings (league/swiss/pools) as `{stage_id, number, name, stage_type, pick_count, force_open}`, sorted by `number`. Empty until the tournament's first refresh |
+| GET    | `/api/stages/:id`      | -    | The stages of one tournament that take predictions of their own, those with standings (league/swiss/pools) and the brackets, as `{stage_id, number, name, stage_type, pick_count, force_open}`, sorted by `number`. `pick_count` means nothing for a bracket. Empty until the tournament's first refresh |
 | POST   | `/api/stage/picks`     | admin| `{stage_id, pick_count}` — sets how many places of the stage's groups users predict, 1 to 32 (4 by default). `BadRequest` outside that range or for an unknown stage. Predictions already stored are left alone |
-| POST   | `/api/stage/open`      | admin| `{stage_id, force_open}` — while on, the stage's groups keep taking standing picks even after one of their matches has a score (off by default, so a result locks the group like before). Only ever opens: turning it off hands the decision back to the score rule. `BadRequest` for an unknown stage |
+| POST   | `/api/stage/open`      | admin| `{stage_id, force_open}` — while on, the stage's groups keep taking standing picks even after one of their matches has a score (off by default, so a result locks the group like before); for a bracket stage, its brackets keep taking bracket picks the same way. Only ever opens: turning it off hands the decision back to the score rule. `BadRequest` for an unknown stage |
 | GET    | `/api/teams/:id`       | -    | Every team of one tournament as `{id, name, short_name, logo, toornament_id}`, sorted by name. Names aren't unique, so `id` is the key to tell two teams apart; `toornament_id` is `null` for teams added by hand. Same refresh and `X-Refreshing` as `/api/matches/:id` |
 | GET    | `/api/players/:id`     | -    | Every team's lineup for one tournament as a flat list of `{team_id, team, short_name, logo, position, name, battle_tag, toornament_user_id}`, sorted by player name, then team name and lineup `position`. Same refresh and `X-Refreshing` as `/api/matches/:id`. Player names aren't unique, not even within a tournament, and there's no player id: lineups are rewritten on every refresh |
 | GET    | `/api/predictions/:id` | -    | All users' predictions for a match                                                          |
 | POST   | `/api/predictions`     | -    | A bare JSON array of match ids → the same rows for all of them at once; used by "expand all" (app.js) and the Leaderboard instead of one `GET` per match |
 | GET    | `/api/predictions/me`  | yes  | Current user's past predictions as `{matches, standings}`: `matches` in the `/api/predictions/:id` shape, `standings` as `{group_id, position, team_id, team, short_name, logo, tournament_id, tournament, stage_name, group_name, current_position, open}` across every tournament, sorted by group then `position`. `current_position` is the team's place in the group's standings now (`null` without a standings row); `open` is the same as on a standings row |
 | GET    | `/api/standings/predictions/:id` | - | All users' top-N predictions for one tournament as a flat list of `{name, group_id, position, team_id}`, sorted by name, group, then `position` (1 to the stage's `pick_count`). The server only stores them; any scoring happens on the client |
+| GET    | `/api/bracket/predictions/:id` | - | All users' bracket picks for one tournament as a flat list of `{name, stage_id, node_id, winner, loser}` (team ids), sorted by name, then node. A pick whose node toornament has dropped is not listed. The server only stores them; the community's bracket, the final order and the scoring happen on the client |
 | GET    | `/api/me`              | yes  | `{name}`                                                                                    |
-| POST   | `/api/submit`          | opt  | `{predictions?, standings?, name?}` — name only when no token; returns `{token}` for new accounts. `standings` is a list of `{group_id, teams}`, `teams` being up to `pick_count` distinct team ids, 1st place first; each replaces the user's prediction for that group (`[]` clears it). Groups where a match already has a score are skipped, like matches with a score, unless their stage is forced open. `BadRequest` (and nothing stored) for an unknown group, duplicates, more teams than the stage's `pick_count` or a team from another tournament |
+| POST   | `/api/submit`          | opt  | `{predictions?, standings?, brackets?, name?}` — name only when no token; returns `{token}` for new accounts. `standings` is a list of `{group_id, teams}`, `teams` being up to `pick_count` distinct team ids, 1st place first; each replaces the user's prediction for that group (`[]` clears it). Groups where a match already has a score are skipped, like matches with a score, unless their stage is forced open. `BadRequest` (and nothing stored) for an unknown group, duplicates, more teams than the stage's `pick_count` or a team from another tournament. `brackets` is a list of `{stage_id, picks}`, `picks` being `{node_id, winner, loser}` in team ids; each replaces all of the user's picks on that bracket stage (`[]` clears them). A stage that no longer takes picks (`open` on `/api/brackets/:id`) is skipped. `BadRequest` (and nothing stored) for a stage that is unknown or no bracket, a node outside the stage or listed twice, or a pick whose two teams aren't the two teams of its node — a node's team on a side being its real one where it has one, else the winner or loser of the pick, in the same entry, on the node feeding that side. So a partial tree is fine as long as every pick has the picks it rests on |
 | POST   | `/api/login`           | -    | `{name, password}` → `{token}`                                                              |
 | POST   | `/api/logout`          | yes  | Drops this session only — the account, its other sessions and its predictions stay. The header's log-out then removes the token and reloads |
-| POST   | `/api/delete`          | yes  | No body — ends the account: sessions, match predictions and league predictions all go with it (FK cascade from `users`). privacy.html's "Clear server data" button |
+| POST   | `/api/delete`          | yes  | No body — ends the account: sessions, match predictions, league predictions and bracket picks all go with it (FK cascade from `users`). privacy.html's "Clear server data" button |
 | POST   | `/api/password`        | yes  | `{password}` — sets/updates account password                                                |
 | POST   | `/api/account/release` | admin| `{name}` — ends a passwordless account's seven-day claim window right away, so its name can be claimed again (a takeover drops the old owner's sessions and keeps the predictions; the claimer gets a fresh token from `/api/submit`). Returns `{name}` (the stored casing). `BadRequest` for unknown names and for accounts with a password, which are never claimable |
 | POST   | `/api/tournament`      | admin| `{name, toornament_id?}` (+ a dummy `tournament_id`) — creates a tournament; the id is auto-assigned and returned on `/api/tournaments` |
 | POST   | `/api/tournament/:id/refresh` | admin| The interval as a bare JSON number (e.g. `21600`) — sets the shortest gap between two toornament refreshes of the tournament, in seconds, 60 to 604800 (a week). `BadRequest` outside that range or for an unknown tournament. Applies to the next request at once; the admin panel edits it in minutes |
 | POST   | `/api/match`           | admin| A JSON array of full `Match` bodies, stored all or nothing (one transaction): `tournament_id`, `team_a/b`, `logo_a/b`, `score_a/b?`, `stage_name`, `group_name` (`""` for a match without a group), `round_name`, plus optional `stage_type`, `stage_number`, `toornament_id` (+ dummy `id`). Teams, stage, group and round are looked up by name and created where the tournament has none. `BadRequest` for an empty array |
-| POST   | `/api/match/score`     | admin| A JSON array of `{id, score_a, score_b}`, stored all or nothing — sets the score of each stored match, `null` on both sides clearing it (which reopens the match for predictions). A forfeit is -1 for the side that forfeited and 0 for the other. `BadRequest` (and nothing stored) for an empty array, an unknown id, a row with one score only or a negative score that is not the forfeit pair. Predictions are left alone, and a toornament refresh overwrites the score of a synced match once the feed has one |
+| POST   | `/api/match/score`     | admin| A JSON array of `{id, score_a, score_b}`, stored all or nothing — sets the score of each stored match, `null` on both sides clearing it (which reopens the match for predictions). A forfeit is -1 for the side that forfeited and 0 for the other (the loader stores a toornament win entered by hand, without a score, the same way: 0 for the winner, -1 for the other). `BadRequest` (and nothing stored) for an empty array, an unknown id, a row with one score only or a negative score that is not the forfeit pair. Predictions are left alone, and a toornament refresh overwrites the score of a synced match once the feed has one |
 | -      | `/api/proxy`           | -    | Image proxy for team logos; every `<img>` goes through it (`proxied(url)` in common.js)      |
 
 A standings row carries `stage_name`, `stage_number`, `stage_type`, `group_id` (what a `/api/submit` standings entry takes), `group_name`, `group_number`, `position`, `rank`
@@ -142,14 +152,19 @@ Back walks through it. What localStorage does hold is listed under Auth.
   falls back to `matches`.
 - `?table=<stage>[:<group>]` — which standings table is open; the group is appended only where the
   stage holds several (`standingsParam` in standings.js). Unknown or missing falls back to the first.
-- `?predictor=<name>` — whose picks the standings' C column shows (`standings.predictor`); left out for the
-  community, the default, so a plain link stays clean. Matched case-insensitively (`predictorIn`, `knownPredictor`)
-  and rewritten to the stored spelling; a name that predicted none of the tournament's groups is dropped. Switching
-  tables keeps it: a table the person didn't predict shows the community's order, the dropdown still naming them
-  ("· not in this group") and the param staying, until a table they did predict brings their picks back.
+- `?predictor=<name>` — whose predictions are shown next to the real thing, page-wide (`state.predictor`,
+  predictor.js): the standings' C column and the boxes under a bracket's matches both follow it, so choosing a person
+  in one selects them in the other. Left out for the community, the default, so a plain link stays clean. Matched
+  case-insensitively (`knownPredictorName`) and rewritten to the stored spelling; a name that predicted neither a
+  league group nor a bracket of the tournament (`loadPredictorNames`, from both pick lists) is dropped. Until those
+  names have loaded the param is kept as written (`wantedPredictor`), so a view that renders first and syncs the URL
+  can't lose it; `settlePredictor` runs before the matches' first render. Switching tables or brackets keeps it: one
+  the person didn't predict shows the community's, the dropdown still naming them ("· not in this group" /
+  "· not in this bracket") and the param staying, until one they did predict brings their picks back.
 - `?tab=<tab>` — which day/bracket tab of the matches view is open. `renderTabs` assigns each tab its `param`: a league day is its own
   name (`tab=Day+5`), a day of a wildcard stage is `<stage>:<round>` (`tab=Wildcard+Liga+3:Day+1`), a bracket is `bracket:<stage>` — its merged group key is appended only where one stage holds
-  more than one bracket tab, since `mergeConnected` usually leaves a stage with exactly one. A bracket's
+  more than one bracket tab, since `mergeConnected` usually leaves a stage with exactly one (`bracketTabParam` in
+  bracket.js, which the bracket leaderboard's links use too). A bracket's
   internal day key (`bracketDayKey`) joins its parts on NUL and never goes in the URL. `tabParam(day)`
   just looks the param up; params are only compared against the rendered tabs, so they must be stable,
   not reversible.
@@ -159,7 +174,7 @@ Back walks through it. What localStorage does hold is listed under Auth.
   do the teams on me.html. On tournament.html a plain left click is caught and handled in place (`openTeamPlayers`);
   a modified or middle click follows the href.
 - `syncUrl(replace)` writes all six from `state.activeTournament` / `state.activeView` /
-  `state.activeTab` / `activeStandingsTable()` / `activeStandingsPredictor()` / `#players-search`, keeping any other params. A user's click **pushes** a history entry; settling on a
+  `state.activeTab` / `activeStandingsTable()` / `state.predictor` / `#players-search`, keeping any other params. A user's click **pushes** a history entry; settling on a
   default **replaces**, so the URL is always complete without cluttering history.
 - `applyLocation()` is the `popstate` handler: it re-picks the players search, the view, the standings table and
   predictor, then the tab — in that order, since `activateWantedTab` replaces the URL from the state.
@@ -191,7 +206,76 @@ appends that key to its `?tab=bracket:<stage>`. `bracketLayout` places everythin
 round, rows, edge routing, edge slots, winners above losers), drawn as absolutely positioned `.bracket-cell`s over one
 SVG layer of elbow paths; a `ResizeObserver` relayouts when a predictions panel opens, which `bracketReflowPaused`
 suspends during an image export. A node with a `match_id` is app.js's own `createCard` — predictions and Players links
-and all; the rest are dimmed `TBD` boxes. Nothing animates — the edges are all that shows who advanced.
+and all; the rest are dimmed `TBD` boxes. Nothing in the layout animates — the edges are all that shows who advanced.
+
+**Bracket picks** (bracket-picks.js, the data side in bracket-order.js). A bracket is predicted once, as a whole, like a
+league's top N: for every slot, who wins it. A pick is `{winner, loser}` in team ids and never a score; it is no match
+prediction and the two never write to each other. The winner and, where a node's loser is taken on, the loser of a pick
+fill the slots they feed (`slotTeams`: a side's real team where the node has one, else what the pick on its source sends
+there), so the whole tree can be picked before a match is played. Picks are stored and replaced per **stage**
+(`/api/submit`'s `brackets`), and a stage takes them while `open` on its `/api/brackets/:id` entries says so: until one
+of its nodes or their matches has a score, or while the admin panel forces it open. A bracket is `isPickable` when its
+stage is open and it is drawn (some node has both teams); an undrawn one shows nothing.
+
+Every slot of a bracket stacks up to three parts: the user's pick above the match, the match itself (today's card or TBD
+box, untouched), and the community's or one person's pick below it. A pick box (`.slot-pick`, `-top` / `-bottom`) is
+inset 8px from the card, grey (`--pick-bg`) and rounded on the side away from the match; collapsed it names the predicted
+winner only (the lower one also the community's share), and it expands to show the loser on hover, on keyboard focus and
+on a tap (`.slot-pick-open`). Its lines slide open and shut (height and opacity over .16s, at once under
+`prefers-reduced-motion`): a collapsed line is still laid out, at no height and `visibility: hidden`, so it holds nothing
+to focus or tap, and `isPickBoxExpanded` reads `offsetHeight`. Only its `.slot-pick-inner` grows, away from the match and over its neighbours, so nothing
+in the bracket moves: the box keeps `PICK_BOX_H` (28px), which is what `bracketPad` asks `bracketLayout` to make room for
+(`pad.top` where the bracket is pickable or the user has picks on it, `pad.bottom` where anybody picked it). A bracket
+with neither is drawn exactly as before. The top box is positioned above the cell, the bottom one flows under the card,
+so under its predictions toggle and an opened panel.
+
+- **Your pick** (top). On a pickable bracket every slot has one: "Pick winner" where both teams are there, an empty
+  box where one is missing. Expanded, the two teams are buttons in slot order, the picked one marked; clicking a team
+  picks it, clicking the picked one clears it. A collapsed box holds no button, and a finger on a collapsed box only
+  ever opens it (`tapOpens`, set on a touch `pointerdown`): a tap brings hover and focus with it, which expand the box
+  before its click lands, on whichever team has come up under the finger. After a
+  pick the rebuilt box stays collapsed under the pointer (`.slot-pick-shut`) until the pointer leaves or the focus moves;
+  only where the click was inside the rebuilt box or made with the keyboard, since a box the pointer is not on (the upper
+  team's line is above the collapsed box) would never see it leave and would stay shut under the next hover.
+  `setPick` runs the stage's picks through `fittingPicks` over the nodes of **all** brackets of the stage, which drops
+  every later pick naming a team that no longer gets there (one bracket's nodes alone would drop the other brackets'
+  picks). Everything is redrawn in place (`renderBracketPicks`), never through `renderGrid`: typed scores and open
+  panels survive. Locked, the box is read-only and shows the stored pick alone; real results never replace a predicted
+  team in it.
+- **Submitting** goes through the page's own "Submit Predictions (N)" bar (`#submit-all-container`, app.js); a bracket
+  has no button of its own, and the bar over its canvas (`.bracket-bar`, sticky at the left edge like "Your order")
+  holds the dropdown only and is hidden where nobody picked the bracket. `updateSubmitAll` counts the unsubmitted match scores plus one per bracket stage
+  whose picks differ from what the server holds (`pendingBracketStages`, against `bracketPicks.saved`), so the bar
+  comes up with the first changed pick, clearing one included, and is gone once everything is stored or taken back;
+  there is no "Submitted" state to show. `doSubmit` sends the scores and every such stage's picks in one `/api/submit`
+  (`bracketSubmission`), then `bracketsSubmitted` reads back what the server holds and toasts "Bracket submitted.".
+  Because an entry replaces everything the account has stored on the
+  stage, a submit never goes over stored picks the page hasn't shown: a login from the header changes the account
+  without a reload, so `adoptAccountPicks` first puts that account's stored picks under the ones made on the page and,
+  where a stage about to be sent had any, stops (match scores included) with "Your saved picks were loaded. Check them, then submit again."; and a stage a
+  group of which failed to load is not `open` on this page at all (`fetchBrackets`). Unsubmitted picks live in memory
+  (`bracketPicks.mine`) and are gone after a reload. Saved picks load with the page (`loadBracketPicks`, after `myName`, before `renderGrid`); on an open
+  stage those that no longer fit (toornament changed a seed) are dropped on the client with what rested on them, the
+  server keeping the stale rows until the next submit.
+- **Community or one person** (bottom), on a bracket at least one person picked. The bar's dropdown (a
+  `createPredictorPicker`, "Picks: Community") sets the page's `?predictor=`; for the community a box shows
+  `communityPicks`' winner and its share, for a person their stored pick or a dash. A chosen person who didn't pick this
+  bracket leaves the community's picks, the dropdown naming them "· not in this bracket". The community's bracket is
+  built forward from the seeds: a node's two teams are the ones its own picks send there, the winner the one more people
+  named as that node's winner (a tie to the first side), the share that count over all picks on the node; no pick where
+  the tree can't fill the node or nobody named either team.
+- **Your order** under the canvas (`.bracket-order`): the places the user's picks produce (`orderOf(bracketExits(…))`),
+  following every click; locked, each line adds the team's real place once it has left the bracket ("finished 3."),
+  green where the two match.
+
+**The final order** (bracket-order.js) is what bracket picks are scored on, and toornament has none for brackets, so it
+comes from the bracket's shape: an *exit* is the winner or loser side of a node that no node of the bracket takes on, and
+every team leaves through exactly one. Exits rank winner exits first, those with fewer losses on the way ahead (a
+Winners Bracket survivor above a Losers Bracket one), then loser exits, the latest elimination (the highest column)
+first; equal exits share a place and the next skips ahead (1, 2, 3, 3, 5). An exit's place never depends on who is in it:
+a pick (someone's order) or a decided node (`realPicks`: both teams, two different scores, the higher wins, a forfeit
+being -1 against 0) only says who sits there. A third-place match would rank its winner above the losing finalist; no
+bracket here has one.
 
 The Standings view shows one group's table at a time. Its tab bar (`#standings-tabs`) works like the
 matches one: a `.category-btn` per stage on top, and the open stage's group tabs below — left out when
@@ -214,14 +298,16 @@ the teams nobody picked share the last one, in standings order), the cell shows 
 same hover bubble the league leaderboard's scores use (`exactCell`), green when the crowd rated the team above its rank
 and red when below it. Clicking the header sorts by place, 1 first. A group nobody predicted gets no C column at all.
 
-A dropdown at the right end of the open table's title line (`#standings-predictor`, "C: Community", a bare button in the
+A dropdown at the right end of the open table's title line (`standingsPicker`, a `createPredictorPicker` from
+predictor.js; "C: Community", a bare button in the
 title's size so the line keeps its height; one element, moved into whichever card is open and along with a rebuilt one)
 swaps the C column for one person's picks: it lists
 Community and everyone who predicted the open group (`predictorPlaces`, the same picks the crowd counts), A to Z, the
 logged-in user marked "You", behind a search box (`searchKey` from common.js, every typed word; Enter takes the first
 name left, arrow keys walk the list, Escape closes). A person's column (`predictorColumn`) shows their predicted place,
 coloured the same way, and a dash for the teams they left out, which sort last; no hover bubble, the place being exact.
-Switching rebuilds only the table (`showPredictor`), moving the "Your top N" box below it over as it stands. The choice
+Switching rebuilds only the table (`showPredictor`, through `setPredictor` → `refreshStandingsPredictor`), moving the
+"Your top N" box below it over as it stands. The choice
 is `?predictor=` (see Location state), and the dropdown hides where the group has no C column.
 
 Under each table sits the user's top-N prediction ("Your top N", `standingsPrediction` in standings.js). N is the
@@ -271,8 +357,8 @@ direction (rank and name ascending, counts descending), a second flips it; `aria
 drives the arrow. Ties keep rank order, the Rank cell always shows the points rank, and the sort is not
 kept in the URL (like the Teams search).
 
-The view has two panels (not kept in the URL): League predictions, open first, and Match predictions (the table
-above). Each holds `leaderboardTabs`' two tab lines — a category per stage and, under it, a tab per group of that
+The view has three panels (not kept in the URL): League predictions, open first, Bracket predictions (left out for a
+tournament without brackets) and Match predictions (the table above). Each holds `leaderboardTabs`' two tab lines — a category per stage and, under it, a tab per group of that
 stage plus an `All` ahead of them holding the stage's groups together, exactly like the matches and standings bars
 (`d-flex flex-wrap` lines of `.category-btn` inside a `d-flex flex-column mb-3` wrapper; the second line stays hidden
 while the open stage has a single group, and clicking a stage opens its first group tab). The first category is the
@@ -303,6 +389,22 @@ Every name in a league table is a `.predictor-link` (`predictorLink`) to that pe
 groups they predicted, in standings order (`predictorTables` in standings.js, counting the picks the C column does). A
 plain left click opens it in place as one history entry (`openStandingsPredictor`), so Back returns to the leaderboard;
 a modified or middle click follows the href. The match tables' names stay plain.
+
+Bracket predictions (`bracketLeaderboard`, `BRACKET_COLUMNS`, a single bracket's tab `bracketTabColumns(max)` — the same
+without the Brackets column) rank everyone with a pick on a bracket, from `loadBrackets` (cached, the matches view's own
+load) and `/api/bracket/predictions/:id`. The tabs are `All`, then a category per bracket stage with a tab per bracket
+somebody picked, and an `All` ahead of them where a stage holds several. The scoring is the league one with a bracket in
+a group's place and its final order in the table's (`scoreBracket`, `rankBracketPredictions` and `bracketWeights` in
+bracket-order.js): with `max` the last place - 1 and `n` the exits, every team that has left the bracket earns
+`max - |predicted place - real place|` where the person's picks gave it a place, the bracket's sum ÷ (`max` × `n`) ×
+`STAGE_POINTS` ÷ the brackets of its stage, so a perfect bracket of a stage on its own is worth 40 and two brackets in a
+stage 20 each. The one difference from a league: a team still playing has no place yet and earns nothing until it is
+out, so everyone with a pick is listed from their submit on, with 0.00 until a team has left. Columns: Brackets (the
+brackets picked), Exact (teams on exactly their real place), Points (rounded to quarters, exact on hover); ranked by the
+exact points, then Exact, ties sharing a rank. Every name is a `.predictor-link` (`bracketPredictorLink`) to that
+person's picks under the bracket's matches (`bracketPredictorHref`: `view=matches&tab=bracket:…&predictor=…`): the tab's
+bracket, or on an All tab the first of its brackets they picked; a plain left click opens it in place as one history
+entry (`openBracketPredictor`).
 
 ## Section / day model
 

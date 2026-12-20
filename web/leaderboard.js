@@ -2,8 +2,9 @@
 // The Leaderboard view: everyone who predicted a finished match of the tournament,
 // ranked by points, then by exact scores. Computed on the client from the tournament's
 // matches and all predictions on the finished ones. Loaded once, the first time the
-// view opens, into two panels — league predictions and match predictions — each with a
-// stage and group tab line of its own (see "Stages and groups of a leaderboard").
+// view opens, into its panels — league predictions, bracket predictions (where the
+// tournament has brackets) and match predictions — each with a stage and group tab line
+// of its own (see "Stages and groups of a leaderboard").
 
 let leaderboardLoad = null;
 
@@ -225,8 +226,8 @@ function stageCategories(items, keyOf, tabOf) {
     }).filter(category => category.tabs.length);
 }
 
-const subgroupTable = (rows, columns, empty, tables = null) => rows.length
-    ? leaderboardTable(rows, columns, tables)
+const subgroupTable = (rows, columns, empty, tables = null, makeLink = predictorLink) => rows.length
+    ? leaderboardTable(rows, columns, tables, makeLink)
     : statusLine({text: empty});
 
 // Everyone on the tournament's leagues, then everyone on one stage or group.
@@ -256,6 +257,48 @@ function leagueLeaderboard(standingRows, standingPicks) {
                     'No predictions on this league yet.', predictorTables(items, standingRows, picks)),
             };
         }),
+    ]);
+}
+
+// Everyone who picked a bracket of the tournament, then a category per bracket stage with
+// a tab per bracket of it (and an "All" ahead of them where the stage holds several). A
+// bracket's picks produce a final order, scored against the real one like a league
+// prediction against its table (scoreBracket in bracket-order.js): a stage is worth
+// STAGE_POINTS, shared by its brackets. Every table scores with the weights of the whole
+// tournament, so a bracket's own table tops out at the share it adds to the total. A
+// bracket nobody picked gets no tab. Each name links to that person's picks on the
+// bracket: the tab's, or on an All tab the first of its brackets they picked.
+function bracketLeaderboard(brackets, picks) {
+    const weights = bracketWeights(brackets, STAGE_POINTS);
+    const onBracket = b => picksOnBracket(b, picks);
+    const rowsOf = list => rankBracketPredictions(list, picks, weights)
+        .map(r => ({...r, points: roundQuarter(r.pointsExact)}));
+    // name -> the first bracket of `list` they picked.
+    const firstBrackets = list => {
+        const first = new Map();
+        list.forEach(b => onBracket(b).forEach(p => {
+            if (!first.has(p.name)) first.set(p.name, b);
+        }));
+        return first;
+    };
+    const makeLink = (name, bracket) => bracketPredictorLink(name, bracket, brackets);
+    const tab = (label, list, columns, empty) => ({
+        label,
+        build: () => subgroupTable(rowsOf(list), columns, empty, firstBrackets(list), makeLink),
+    });
+    const stages = new Map();
+    brackets.forEach(b => pushTo(stages, b.stage, b));
+    return leaderboardTabs([
+        {label: ALL_TAB, tabs: [tab(ALL_TAB, brackets, BRACKET_COLUMNS, 'No bracket predictions yet.')]},
+        ...[...stages].map(([stage, list]) => {
+            const tabs = list.filter(b => onBracket(b).length)
+                .map(b => tab(list.length > 1 ? b.label : stage, [b], bracketTabColumns(weights.get(b)),
+                    'No predictions on this bracket yet.'));
+            if (tabs.length > 1) {
+                tabs.unshift(tab(ALL_TAB, list, BRACKET_COLUMNS, 'No predictions on these brackets yet.'));
+            }
+            return {label: stage, tabs};
+        }).filter(category => category.tabs.length),
     ]);
 }
 
@@ -289,18 +332,23 @@ async function renderLeaderboard(id) {
     try {
         // The matches and standings of the page, from the same loads the other views
         // already ran, so opening this one never asks the server for them again.
-        const [allMatches, standingRows, standingPicks] = await Promise.all([
+        const [allMatches, standingRows, standingPicks, brackets, bracketRows] = await Promise.all([
             loadMatches(id),
             loadStandingsRows(id),
             loadStandingPredictions(id),
+            loadBrackets(id),
+            loadBracketPredictions(id),
         ]);
         const matches = allMatches.filter(m => m.score_a != null && m.score_b != null);
         const predictions = matches.length
             ? await api('/api/predictions', {method: 'POST', body: matches.map(m => m.id)})
             : [];
-        // League predictions come first.
+        // League predictions come first; the bracket panel only where there are brackets.
         const panels = [
             {label: 'League predictions', node: leagueLeaderboard(standingRows, standingPicks)},
+            ...(brackets.length
+                ? [{label: 'Bracket predictions', node: bracketLeaderboard(brackets, bracketRows)}]
+                : []),
             {label: 'Match predictions', node: matchLeaderboard(matches, predictions)},
         ];
         const bar = makeEl('div', {className: 'd-flex flex-wrap mb-3'});
@@ -382,11 +430,36 @@ const leagueGroupColumns = max => {
             : c);
 };
 
+// Bracket predictions; Points is the main score, higher is better.
+const BRACKET_COLUMNS = [
+    ...RANK_NAME_COLUMNS,
+    {key: 'brackets', head: 'Brackets', cls: 'standings-num', title: 'Brackets with a prediction'},
+    {key: 'exact', head: 'Exact', cls: 'standings-num', title: 'Teams predicted on exactly their final place'},
+    {
+        key: 'points', head: 'Points', cls: 'standings-num fw-semibold',
+        title: `Up to ${STAGE_POINTS} per bracket stage (shared by its brackets), less for every place a team is off. Rounded to quarters, the exact number on hover`,
+        compare: (a, b) => a.pointsExact - b.pointsExact,
+        cell: r => exactCell(r.points.toFixed(2), r.pointsExact)
+    },
+];
+
+// One bracket's table: the Brackets column, which counts the brackets a score spans, has
+// nothing to say, and Points says what the bracket is worth in the total.
+const bracketTabColumns = max => {
+    const cap = String(Number(max.toFixed(2)));
+    const whole = max === STAGE_POINTS ? '' : `, ${STAGE_POINTS} for the whole stage`;
+    return BRACKET_COLUMNS.filter(c => c.key !== 'brackets')
+        .map(c => c.key === 'points'
+            ? {...c, title: `Up to ${cap} here${whole}, less for every place a team is off. Rounded to quarters, the exact number on hover`}
+            : c);
+};
+
 // A sortableTable (app.js) of leaderboard rows. They arrive in rank order, and the sort
 // is stable, so ties keep that order either way. The rank shown is always the points rank.
-// `tables` (name -> ?table= param, from predictorTables) turns the names into links to
-// their picks in the Standings view; a name it lacks stays plain text.
-function leaderboardTable(rows, columns, tables = null) {
+// `tables` (name -> where their picks are: a ?table= param from predictorTables, or a
+// bracket) turns the names into links there, built by `makeLink`; a name it lacks stays
+// plain text.
+function leaderboardTable(rows, columns, tables = null, makeLink = predictorLink) {
     const {card, trs} = sortableTable(rows, columns, {
         sortKey: 'rank',
         tableClass: 'leaderboard-table',
@@ -396,7 +469,7 @@ function leaderboardTable(rows, columns, tables = null) {
     const me = $('user-menu').classList.contains('d-none') ? '' : $('user-name').textContent;
     trs.forEach((tr, r) => {
         const table = tables?.get(r.name);
-        if (table) tr.querySelector('.standings-team').replaceChildren(predictorLink(r.name, table));
+        if (table) tr.querySelector('.standings-team').replaceChildren(makeLink(r.name, table));
         if (r.name !== me) return;
         tr.querySelector('.standings-team').append(' ', makeEl('span', {
             className: 'leaderboard-you',
@@ -419,6 +492,24 @@ function predictorLink(name, table) {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
         openStandingsPredictor(table, name);
+    });
+    return link;
+}
+
+// A name opening its picks on one bracket, the same way: in place on a plain left click
+// (openBracketPredictor), by its href otherwise. `brackets` are all of the tournament's,
+// which tell whether the tab's param needs the bracket's own key.
+function bracketPredictorLink(name, bracket, brackets) {
+    const link = makeEl('a', {
+        className: 'predictor-link',
+        href: bracketPredictorHref(state.activeTournament, bracket, brackets, name),
+        textContent: name,
+        title: `${name}'s bracket`,
+    });
+    link.addEventListener('click', e => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        openBracketPredictor(bracket, name);
     });
     return link;
 }

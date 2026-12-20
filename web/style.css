@@ -30,6 +30,9 @@
     --edit-scrim: rgba(255, 255, 255, 0.2);
     --edit-icon: rgba(0, 0, 0, 0.7);
     --edit-icon-hover: #000;
+    /* Bracket pick boxes: a grey that reads as "not the match" next to the navy cards. */
+    --pick-bg: #2f3340;
+    --pick-bg-hover: #3d4253;
 }
 
 [data-bs-theme="light"] {
@@ -51,6 +54,8 @@
     --edit-scrim: rgba(0, 0, 0, 0.15);
     --edit-icon: rgba(255, 255, 255, 0.85);
     --edit-icon-hover: #fff;
+    --pick-bg: #dadde6;
+    --pick-bg-hover: #c9cdd9;
 }
 
 .form-control {
@@ -1368,7 +1373,7 @@ th[aria-sort="descending"] .sort-btn::after {
     color: var(--bs-body-color);
 }
 
-#predictor-name {
+.predictor-name {
     overflow: hidden;
     text-overflow: ellipsis;
     margin-left: .25em;
@@ -1499,6 +1504,214 @@ th[aria-sort="descending"] .sort-btn::after {
     opacity: .5;
 }
 
+/* ============== Bracket picks ==============
+   bracket-picks.js. Above a bracket's canvas, a bar with the
+   dropdown for whose picks the lower boxes show; under it, "Your order". Both stay at the
+   visible left edge while the canvas scrolls sideways under them. */
+.bracket-bar {
+    position: sticky;
+    left: 0;
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem .75rem;
+    margin-bottom: .75rem;
+}
+
+.bracket-bar .predictor-picker {
+    margin-left: auto;
+}
+
+.bracket-order {
+    position: sticky;
+    left: 0;
+    width: 100%;
+    max-width: 24rem;
+    margin-top: .5rem;
+}
+
+.bracket-order-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: .875rem;
+}
+
+.bracket-order-row {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    padding: .3rem .5rem;
+    border-top: 1px solid var(--bs-border-color);
+}
+
+.bracket-order-row .small {
+    margin-left: auto;
+    white-space: nowrap;
+}
+
+/* A pick box: who is predicted to win the match it sits on. Narrower than the match's
+   card, grey, and rounded on the side away from it: the user's pick above (.slot-pick-top),
+   the community's or one person's below (.slot-pick-bottom). The box itself keeps its
+   height (PICK_BOX_H in bracket-picks.js, what the bracket's rows make room for); only
+   its inner part grows when it expands, away from the match and over whatever is there,
+   so nothing in the bracket moves. */
+.slot-pick {
+    position: relative;
+    height: 28px;
+    margin: 0 8px;
+    font-size: .75rem;
+    line-height: 1;
+    outline: none;
+}
+
+.slot-pick-top {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+}
+
+.slot-pick-inner {
+    position: absolute;
+    left: 0;
+    right: 0;
+    overflow: hidden;
+    background-color: var(--pick-bg);
+}
+
+.slot-pick-top .slot-pick-inner {
+    bottom: 0;
+    border-radius: 8px 8px 0 0;
+}
+
+.slot-pick-bottom .slot-pick-inner {
+    top: 0;
+    border-radius: 0 0 8px 8px;
+}
+
+.slot-pick-row {
+    display: flex;
+    align-items: center;
+    gap: .375rem;
+    width: 100%;
+    height: 28px;
+    padding: 0 .5rem;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+}
+
+.slot-pick-row .team-logo {
+    width: 1rem;
+    height: 1rem;
+}
+
+.slot-pick-name {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.slot-pick-winner {
+    font-weight: 600;
+}
+
+.slot-pick-invite,
+.slot-pick-loser {
+    color: var(--bs-secondary-color);
+}
+
+.slot-pick-empty .slot-pick-inner {
+    opacity: .45;
+}
+
+.slot-pick-share,
+.slot-pick-mark {
+    flex-shrink: 0;
+}
+
+.slot-pick-share {
+    color: var(--bs-secondary-color);
+    font-weight: 400;
+}
+
+.slot-pick-mark {
+    color: var(--accent);
+}
+
+button.slot-pick-row {
+    cursor: pointer;
+}
+
+button.slot-pick-row:hover,
+button.slot-pick-row:focus-visible {
+    background-color: var(--pick-bg-hover);
+    outline: none;
+}
+
+/* Collapsed, a box shows its face only. It expands on hover, on keyboard focus and after
+   a tap (.slot-pick-open), unless a pick just rebuilt it under the pointer
+   (.slot-pick-shut, lifted once the pointer or the focus has left).
+   The lines slide open and shut: an extra line grows from no height to a line's, fading
+   in. Collapsed it is also hidden outright (visibility, switched only once the slide
+   back has ended), so a collapsed box holds nothing the keyboard or a finger can reach. */
+.slot-pick-face,
+.slot-pick-extra {
+    overflow: hidden;
+    transition: height .16s ease, opacity .16s ease, visibility 0s linear 0s;
+}
+
+.slot-pick-extra {
+    height: 0;
+    opacity: 0;
+    visibility: hidden;
+    transition-delay: 0s, 0s, .16s;
+}
+
+.slot-pick:not(.slot-pick-shut):not(.slot-pick-empty):hover .slot-pick-extra,
+.slot-pick:not(.slot-pick-shut):not(.slot-pick-empty):focus-within .slot-pick-extra,
+.slot-pick-open .slot-pick-extra {
+    height: 28px;
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0s;
+}
+
+/* Where the user chooses, the two teams take the face's place: it slides shut as they
+   slide open. */
+.slot-pick-choose:not(.slot-pick-shut):hover .slot-pick-face,
+.slot-pick-choose:not(.slot-pick-shut):focus-within .slot-pick-face,
+.slot-pick-choose.slot-pick-open .slot-pick-face {
+    height: 0;
+    opacity: 0;
+    visibility: hidden;
+    transition-delay: 0s, 0s, .16s;
+}
+
+.slot-pick-inner {
+    transition: box-shadow .16s ease;
+}
+
+.slot-pick:not(.slot-pick-shut):not(.slot-pick-empty):hover .slot-pick-inner,
+.slot-pick:not(.slot-pick-shut):not(.slot-pick-empty):focus-within .slot-pick-inner,
+.slot-pick-open .slot-pick-inner {
+    box-shadow: 0 0 0 1px var(--bs-border-color), 0 4px 12px rgba(0, 0, 0, .3);
+}
+
+.slot-pick:focus-visible .slot-pick-inner {
+    box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* The cell under the pointer or holding the focus comes to the front, so its expanded
+   box lies over its neighbours' cards, not under them. */
+.bracket-cell:hover,
+.bracket-cell:focus-within {
+    z-index: 2;
+}
+
 /* ============== Reduced motion ==============
    Stops the motion this file adds on its own; colour, border and underline
    feedback stays. The drag-to-pick slide is Web Animations and already gated
@@ -1509,7 +1722,11 @@ th[aria-sort="descending"] .sort-btn::after {
         animation: none;
     }
 
-    /* The predictions panel expands and the chevrons flip without tweening. */
+    /* The predictions panel and the bracket's pick boxes expand, and the chevrons flip,
+       without tweening. */
+    .slot-pick-face,
+    .slot-pick-extra,
+    .slot-pick-inner,
     .predictions-panel,
     .toggle-btn::before,
     .toggle-btn::after,
