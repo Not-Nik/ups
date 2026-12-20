@@ -132,6 +132,8 @@ const slotCache = new WeakMap();
 // `pad` is the room every card gets above and below itself for its pick boxes
 // (bracket-picks.js): rows move that much further apart and each card sits `pad.top`
 // lower, so a position is still its card's top and the edges still meet its score box.
+// `pad.head` is the least room above the first row's upper boxes, which a branch label
+// counts towards.
 function bracketLayout(nodes, expanded = new Map(), pad = {top: 0, bottom: 0}) {
     const L = bracketGraph(nodes);
     assignColumns(L);
@@ -199,7 +201,7 @@ function assignRows(L, expanded, pad) {
     const stride = ROW_STRIDE + pad.top + pad.bottom;
     const pos = new Map();
     const branchInfo = [];
-    let yBase = 0;
+    let yBase = Math.max(0, (pad.head ?? 0) - labelTop);
     for (const branch of L.branchKeys) {
         const bn = L.branches.get(branch);
         const rowOf = new Map();

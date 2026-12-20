@@ -114,11 +114,16 @@ const hasMyPicks = bracket => bracket.nodes.some(n => myPicks(bracket).has(n.nod
 // The room a bracket's cards need for their pick boxes: one box above each for the user's
 // pick, where the bracket can be picked or they have picks on it, and one below for the
 // community's or one person's, where anybody picked it. A bracket with neither is drawn
-// exactly as it was before there were picks.
+// exactly as it was before there were picks. `head` is the room above the first row for
+// its upper boxes to expand into, one more line: the block scrolls sideways and so cuts
+// off whatever reaches above it, and nothing else is sure to be there (a bracket of one
+// branch has no label, and the bar is hidden while nobody has picked).
 function bracketPad(bracket) {
+    const top = isPickable(bracket) || hasMyPicks(bracket) ? PICK_BOX_H : 0;
     return {
-        top: isPickable(bracket) || hasMyPicks(bracket) ? PICK_BOX_H : 0,
+        top,
         bottom: picksOnBracket(bracket, bracketPicks.all).length ? PICK_BOX_H : 0,
+        head: top,
     };
 }
 

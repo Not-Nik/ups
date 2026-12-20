@@ -225,8 +225,10 @@ on a tap (`.slot-pick-open`). Its lines slide open and shut (height and opacity 
 `prefers-reduced-motion`): a collapsed line is still laid out, at no height and `visibility: hidden`, so it holds nothing
 to focus or tap, and `isPickBoxExpanded` reads `offsetHeight`. Only its `.slot-pick-inner` grows, away from the match and over its neighbours, so nothing
 in the bracket moves: the box keeps `PICK_BOX_H` (28px), which is what `bracketPad` asks `bracketLayout` to make room for
-(`pad.top` where the bracket is pickable or the user has picks on it, `pad.bottom` where anybody picked it). A bracket
-with neither is drawn exactly as before. The top box is positioned above the cell, the bottom one flows under the card,
+(`pad.top` where the bracket is pickable or the user has picks on it, `pad.bottom` where anybody picked it). With
+`pad.top` comes `pad.head`, one more line above the first row for its upper boxes to expand into: the block scrolls
+sideways and so cuts off what reaches above it, a one-branch bracket has no label there, and the bar is hidden while
+nobody has picked. A bracket with neither is drawn exactly as before. The top box is positioned above the cell, the bottom one flows under the card,
 so under its predictions toggle and an opened panel.
 
 - **Your pick** (top). On a pickable bracket every slot has one: "Pick winner" where both teams are there, an empty
@@ -525,3 +527,12 @@ as "Failed to create the image"). `saveImage`'s `finally` restores everything ei
 
 - **Do not run `git commit` during implementation.** The user commits themselves. (Mirrors the persisted memory.)
 - Don't add emojis to code or files unless explicitly requested.
+- **Keep the checking in proportion to the change.** (Mirrors the persisted memory; it overrides a skill's "always
+  write a failing test first".)
+    - Text, copy, a comment, a doc line, a removed element, a colour or spacing tweak: make the edit, run `node --check`
+      (or `cargo check`) at most. No browser check, no new check script.
+    - A small behaviour or layout fix: one targeted check that shows the bug and then the fix, or none where the cause
+      is plain from the code. Do not rerun the whole browser suite for it.
+    - The full suite, new check scripts and `cargo test` are for new features, for changes to shared logic (layout
+      phases, scoring, the submit path, the server) and for when the user asks.
+    - When unsure which of these a change is, take the smaller one and say what was not checked.
